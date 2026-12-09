@@ -262,6 +262,7 @@ export function createApp({ dbPath = resolve('data/jobos.sqlite'), cvPath = reso
         if (path === '/api/codex/scan' && req.method === 'POST') {
           const selectedSite = body.jobSite === undefined ? 'all' : body.jobSite;
           scanSites(selectedSite);
+          if (body.includeEmployerSites !== undefined && typeof body.includeEmployerSites !== 'boolean') throw new Error('Employer posting inclusion must be true or false.');
           if (workflowBusy()) return send(409, { error: 'An AI workflow or model download is already running. This scan will not start twice.' });
           if (indeed.pending()) return send(409, { error: 'Resume or stop the pending Indeed browser search first.' });
           const settings = store.get('settings', 'main');
@@ -270,16 +271,17 @@ export function createApp({ dbPath = resolve('data/jobos.sqlite'), cvPath = reso
           const onlyBrowser = browserIndeed && selectedSite === 'indeed';
           const retry = body.retryOf ? store.get('scans', body.retryOf) : null;
           if (body.retryOf && (!retry || !retry.sourceResults?.some(s => s.jobSite === selectedSite && ['failed', 'partial', 'skipped'].includes(s.status)))) throw new Error('Select an incomplete source from a saved search.');
+          const includeEmployerSites = retry ? retry.includeEmployerSites !== false : body.includeEmployerSites !== false;
           const ai = backend(), ready = onlyBrowser ? { ready: true } : await ai.status('scan'); if (!ready.ready && !browserIndeed) return send(503, { error: ready.message });
           if (workflowBusy() || indeed.pending()) return send(409, { error: 'A search or AI workflow is already running or waiting for your browser.' });
           activeRun = true;
           const priorIds = retry?.newJobIds || [], priorSources = (retry?.sourceResults || []).filter(s => s.jobSite !== selectedSite);
-          let run = store.put('scans', { searchProvider: ai.provider === 'codex' ? 'codex' : aiSnapshot().searchProvider, searchBaseUrl: aiSnapshot().searchBaseUrl, provider: ai.provider, model: ai.model, providerLabel: ai.providerLabel, jobSite: selectedSite, ...(retry ? { retryOf: retry.id } : {}), newJobIds: priorIds, sourceResults: priorSources, status: 'running', phase: 'Starting discovery', createdAt: new Date().toISOString() });
+          let run = store.put('scans', { searchProvider: ai.provider === 'codex' ? 'codex' : aiSnapshot().searchProvider, searchBaseUrl: aiSnapshot().searchBaseUrl, provider: ai.provider, model: ai.model, providerLabel: ai.providerLabel, jobSite: selectedSite, includeEmployerSites, ...(retry ? { retryOf: retry.id } : {}), newJobIds: priorIds, sourceResults: priorSources, status: 'running', phase: 'Starting discovery', createdAt: new Date().toISOString() });
           const progress = phase => { run = store.put('scans', { ...run, phase }); };
           const checkpoint = details => { run = store.put('scans', { ...run, ...details, newJobIds: [...new Set([...priorIds, ...(details.newJobIds || [])])], sourceResults: [...priorSources, ...(details.sourceResults || [])] }); };
           const finish = () => { if (browserIndeed) indeed.start(run.id, settings); };
           Promise.resolve().then(() => employers.wait()).then(() => { if (!ready.ready) throw new Error(ready.message || 'LinkedIn search connection unavailable'); return onlyBrowser ? null : prepareSearch(progress); }).then(() => onlyBrowser ? { sourceResults: [], newJobIds: [], savedJobIds: [], warnings: [], technologies: [], closedJobs: [], summary: '' } : performAutomatedScan({
-            settings, searchSite: providerSite, knownJobs: store.list('jobs'), ignoredUrls: [...excludedPostings()], isIgnored: isExcluded, search: ai.search, progress, checkpoint,
+            settings, searchSite: providerSite, includeEmployerSites, knownJobs: store.list('jobs'), ignoredUrls: [...excludedPostings()], isIgnored: isExcluded, search: ai.search, progress, checkpoint,
             saveJob: job => { const result = ingest(job); if (result.created) employers.enqueue(result.job, run.id); return result; }
           })).then(result => { checkpoint({ ...result, status: 'completed', completedAt: new Date().toISOString() }); finish(); })
             .catch(error => { checkpoint({ status: 'failed', newJobIds: run.newJobIds, sourceResults: error.sourceResults || scanSites(providerSite).map(jobSite => ({ jobSite, status: 'failed', error: clean(error.message, 500) })), warnings: [clean(error.message, 500)], closedJobs: [], technologies: run.technologies || [], completedAt: new Date().toISOString(), error: clean(error.message, 500) }); finish(); })

@@ -13,9 +13,9 @@ const dir=await mkdtemp(join(tmpdir(),'jobos-inbox-fixture-'));
 const cv=starterLatex('Synthetic person\nPython et SQL pour les données.');
 await writeFile(join(dir,'main.tex'),cv);
 const posting=n=>({title:'Ingénieur Data Junior',company:'Fixture',stage:'Saved',location:'Maroc',description:'Nous recherchons un ingénieur pour développer des pipelines de données avec Python et SQL. Postulez : jobs@example.org.',url:'https://example.org/jobs/'+n,postedAt:'1 day ago'});
-let fail=true;
+let fail=true; const searchCalls=[];
 const {store,server,ingest}=createApp({dbPath:':memory:',cvPath:join(dir,'main.tex'),artifactRoot:join(dir,'drafts'),
-  statusChecker:async()=>({ready:true}),searcher:async p=>{if(p.jobSite==='indeed' && fail) throw Error('Fixture unavailable'); return {jobs:[posting(p.jobSite==='indeed'?2:1)],summary:'Fixture results'};},
+  statusChecker:async()=>({ready:true}),searcher:async p=>{searchCalls.push(p.jobSite);assert.equal(p.includeEmployerSites,false);if(p.jobSite==='indeed' && fail) throw Error('Fixture unavailable'); return {jobs:[{...posting(p.jobSite==='indeed'?2:1),url:p.jobSite==='indeed'?'https://ma.indeed.com/viewjob?jk=0000000000000002':'https://www.linkedin.com/jobs/view/44001/'}],summary:'Fixture results'};},
   researcher:async()=>[],analyzer:async({job,language,resume})=>{assert.equal(language,'French');assert.equal(resume,'');return {summary:'Python et SQL.',points:[{requirement:'Python',priority:'required',jobEvidence:job.description,cvEvidence:'Python et SQL',match:'supported',cvAction:'Mentionner Python.',emailAction:'Mentionner SQL.'}],questions:[]};},
   tailorer:async()=>({latex:cv,replacements:[],email:{subject:'Candidature — Data',body:'Bonjour, je vous propose ma candidature. Mon expérience porte sur Python et SQL.'},changes:[],questions:[]}), latexCompiler:async()=>({compilation:'unavailable',compilationMessage:'Synthetic fixture'})});
 // This smoke test covers provider retries. Browser mode has check-indeed-browser.js.
@@ -59,18 +59,31 @@ try {
   console.log('PASS: Indeed scope saved through the real browser form, persisted on reload and fit a narrow viewport; no search started.');
   await call('Page.navigate',{url:address+'/#daily'});
   await wait("document.querySelector('#stage-filter')?.value==='Saved'");
-  await click('[data-action=scan-now]');
+  assert.equal(await js("document.querySelectorAll('[data-action=scan-now]').length"),2);
+  await writeFile(resolve('test-results/separate-search-buttons.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  assert.ok(await js("document.documentElement.scrollWidth <= window.innerWidth"),'Separate search controls fit a narrow viewport');
+  assert.ok(await js("[...document.querySelectorAll('[data-search-site]')].every(b=>{const r=b.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth;})"));
+  await writeFile(resolve('test-results/separate-search-buttons-mobile.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  await call('Emulation.setDeviceMetricsOverride',{width:1280,height:1000,deviceScaleFactor:1,mobile:false});
+  await click('[data-search-site=linkedin]');
+  await wait("document.querySelector('#main').innerText.includes('1 new in last search') && !document.querySelector('[data-search-site=linkedin]').disabled");
+  assert.deepEqual(searchCalls,['linkedin']);
+  assert.equal(store.list('indeedBrowserRuns').length,0);
+  await click('[data-search-site=indeed]');
   await wait("!!document.querySelector('[data-action=retry-source]:not([disabled])')");
   fail=false;await click('[data-action=retry-source]');
-  try { await wait("document.querySelector('#main').innerText.includes('2 new in last search') && !document.querySelector('[data-action=retry-source]')"); }
+  try { await wait("document.querySelector('#main').innerText.includes('1 new in last search') && !document.querySelector('[data-action=retry-source]')"); }
   catch(error) { console.error(JSON.stringify({scans:store.list('scans').map(r=>({status:r.status,summary:r.summary,error:r.error,newJobIds:r.newJobIds})),page:await js("document.querySelector('#main')?.innerText.slice(0,3000)")}));throw error; }
-  await click('[data-action=last-search-filter]');assert.equal(await js("document.querySelectorAll('#jobs-area tbody tr').length"),2);
+  assert.deepEqual(searchCalls,['linkedin','indeed','indeed']);
+  await click('[data-action=last-search-filter]');assert.equal(await js("document.querySelectorAll('#jobs-area tbody tr').length"),1);
+  console.log('PASS: Separate LinkedIn/Indeed buttons call only the chosen source, retain both searches and retry only Indeed.');
   await click('[data-action=prepare-job]');await wait("!!document.querySelector('#tailor-form')");assert.equal(await js("document.querySelector('#tailor-form [name=language]').value"),'French');
   await click('#tailor-form button[type=submit]');await wait("!!document.querySelector('#tailored-review-form')");
   await js("Object.defineProperty(navigator,'clipboard',{value:{writeText:async v=>{window.fixtureCopy=v}}})");
   for(const field of ['recipientEmail','subject','body']){await click('[data-action=copy-draft-field][data-field='+field+']');assert.equal(await js('window.fixtureCopy'),await js("document.querySelector('#tailored-review-form').elements."+field+".value"));}
   assert.equal(await readFile(join(dir,'main.tex'),'utf8'),cv);
-  const toExpire=store.list('jobs').find(j=>j.url===posting(1).url);
+  const toExpire=store.list('jobs').find(j=>j.url==='https://www.linkedin.com/jobs/view/44001/');
   // Fixture output from a browser review. The actual inbox, review actions, API
   // and database below are real; no signed-in production website is visited.
   const match=j=>({jobId:j.id,url:j.url,evidence:'No longer accepting applications'});
@@ -117,7 +130,7 @@ try {
   await click('[data-action=offer-source][data-source=linkedin]');
   assert.deepEqual(await js("[...document.querySelectorAll('#jobs-area [data-action=edit-job]')].map(e=>e.dataset.id)"),[linkedin.id]);
   await click('[data-action=offer-source][data-source=indeed]');
-  assert.deepEqual(await js("[...document.querySelectorAll('#jobs-area [data-action=edit-job]')].map(e=>e.dataset.id)"),[indeed.id]);
+  assert.deepEqual((await js("[...document.querySelectorAll('#jobs-area [data-action=edit-job]')].map(e=>e.dataset.id)")).sort(),jobsBefore.filter(j=>j.stage==='Saved' && !j.expiredAt && new URL(j.url).hostname.endsWith('.indeed.com')).map(j=>j.id).sort());
   await js("document.querySelector('.offer-source-filter').scrollIntoView({block:'center'})");
   await writeFile(resolve('test-results/offer-source-filter.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
   await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});

@@ -239,6 +239,31 @@ test('DOM reader distinguishes challenge, listing cards, unsupported page and jo
   assert.equal(detail.ready, true); assert.equal(detail.job.company, 'Fixture');
   assert.ok(!detail.job.description.includes('cookies'));
 });
+test('Indeed-only browser scan starts without LinkedIn, a model connection or search-service startup', async t => {
+  const app = createApp({ dbPath: ':memory:', statusChecker: async () => assert.fail('No model check for browser-only Indeed'), searcher: async () => assert.fail('No provider search'), searchReady: async () => assert.fail('No web-service startup'), researcher: async () => [] });
+  app.store.put('settings', { ...app.store.get('settings', 'main'), ...settings, searchExclude: 'stage, senior', searchMaxAgeDays: 7 });
+  app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening');
+  t.after(async () => { app.server.closeAllConnections(); await new Promise(r => app.server.close(r)); app.store.db.close(); });
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+  const headers = { 'Content-Type': 'application/json', 'X-JobOS-Token': app.store.get('settings', 'main').token };
+  const post = (path, body, h = headers) => fetch(base + path, { method: 'POST', headers: h, body: JSON.stringify(body) });
+  const res = await post('/api/codex/scan', { jobSite: 'indeed', includeEmployerSites: false });
+  assert.equal(res.status, 202); const run = await res.json();
+  for (let i = 0; i < 100 && !app.store.get('indeedBrowserRuns', run.id); i++) await new Promise(r => setTimeout(r, 10));
+  const saved = app.store.get('scans', run.id), browser = app.store.get('indeedBrowserRuns', run.id);
+  assert.equal(saved.status, 'waiting_browser'); assert.equal(saved.jobSite, 'indeed');
+  assert.deepEqual(saved.sourceResults.map(s => s.jobSite), ['indeed']);
+  assert.equal(browser.preferences.maxAgeDays, 7); assert.equal(browser.preferences.exclude, 'stage, senior');
+  const { ticket } = await (await post('/api/codex/scan/' + run.id + '/browser', {})).json();
+  const extension = { 'Content-Type': 'application/json', Origin: 'chrome-extension://' + 'a'.repeat(32), 'X-JobOS-Search': ticket };
+  const next = await (await post('/api/indeed/browser', { action: 'next' }, extension)).json();
+  const detail = await (await post('/api/indeed/browser', { action: 'result', taskId: next.task.id, url: next.task.url, links: [url(1)] }, extension)).json();
+  await post('/api/indeed/browser', { action: 'result', taskId: detail.task.id, url: detail.task.url, job: job(1) }, extension);
+  assert.equal(app.store.list('jobs').length, 1); assert.deepEqual(app.store.get('scans', run.id).sourceResults.map(s => s.jobSite), ['indeed']);
+  await post('/api/codex/scan/' + run.id + '/browser', { action: 'stop' });
+  assert.equal(app.store.list('jobs').length, 1);
+});
+
 test('LinkedIn saves matching batches before Indeed is created, and only hands off when LinkedIn finishes', async t => {
   let release, started;
   const gate = new Promise(resolve => { release = resolve; });

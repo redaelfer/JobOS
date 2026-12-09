@@ -8,7 +8,7 @@ import { JSDOM } from 'jsdom';
 import { createApp } from '../server.js';
 import { validateLatex, starterLatex, sourceHash, cvWorkspace, validateTailoring, tailoringPrompt, tailoringFailure, reportCvChanges } from '../lib/tailoring.js';
 import { tailorWithCodex } from '../lib/codex.js';
-import { applicationContacts, searchNowButton } from '../public/application-tools.js';
+import { applicationContacts, searchButtons } from '../public/application-tools.js';
 import { tailoringPage, tailoringResult, emailDraftUrl } from '../public/tailoring-view.js';
 const source = () => starterLatex('Synthetic Person\nPython and SQL engineer\nBuilt tested data pipelines with a 23% improvement.');
 const output = () => ({ latex: source(), replacements: [], email: { subject: 'Data engineer application', body: 'Hello hiring team, I am interested in the role. My experience includes Python and SQL.' }, changes: ['Emphasized existing data experience'], questions: ['Confirm role availability and compensation'] });
@@ -190,7 +190,7 @@ test('a provider cannot replace the full CV template or expose rejected edits', 
 });
 test('contact sections, tailoring forms and draft URLs escape external content and preserve edited messages', () => {
   const contact = { emails: [{ email: 'careers@example.com', sourceUrl: 'https://example.com', status: 'Published' }], recruitmentTeam: [{ name: '<img src=x onerror=alert(1)>', role: 'HR', profileUrl: 'https://example.com/team', status: 'Public' }], careersUrl: 'https://example.com/careers' };
-  const dom = new JSDOM(applicationContacts(contact) + searchNowButton()); assert.equal(dom.window.document.querySelectorAll('img').length, 0); assert.equal(dom.window.document.querySelector('[data-action="scan-now"]').disabled, false); assert.ok(dom.window.document.querySelector('a[href="https://example.com/careers"]')); assert.ok(dom.window.document.querySelector('a[href="https://example.com/team"]')); dom.window.close();
+  const dom = new JSDOM(applicationContacts(contact) + searchButtons()); assert.equal(dom.window.document.querySelectorAll('img').length, 0); assert.equal(dom.window.document.querySelector('[data-action="scan-now"]').disabled, false); assert.ok(dom.window.document.querySelector('a[href="https://example.com/careers"]')); assert.ok(dom.window.document.querySelector('a[href="https://example.com/team"]')); dom.window.close();
   const result = { ...output(), id: 'test', title: 'Data Engineer', company: 'Acme', status: 'completed', files: ['main.tex', 'outreach.txt'], recipientEmail: 'careers@example.com' };
   assert.match(tailoringResult(result), /Save reviewed draft/); assert.match(tailoringPage({ jobs: [], opportunities: { items: [] }, tailorings: [] }, { master: null, result: null }), /Upload .tex/);
   const url = emailDraftUrl({ recipientEmail: 'hr@example.com', subject: 'A & B', body: 'Hello\nWorld' }); assert.match(url, /subject=A%20%26%20B/); assert.match(url, /Hello%0AWorld/); assert.throws(() => emailDraftUrl({ recipientEmail: '' }));

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { stages, analyzeResume, jobUrl } from '../lib/domain.js';
 import { dailyOpportunities, filterOpportunities, opportunityCards } from '../public/opportunities-view.js';
-import { applicationContacts, applicationList, availabilityReview, closeOpportunityButton, searchNowButton, indeedSearchReview } from '../public/application-tools.js';
+import { applicationContacts, applicationList, availabilityReview, closeOpportunityButton, searchButtons, indeedSearchReview } from '../public/application-tools.js';
 import { orderJobs, matchesPublication, matchesOfferSource } from '../public/job-order.js';
 import { tailoringPage, tailoringResult, emailDraftUrl } from '../public/tailoring-view.js';
 import { aiModelsPage, updateAIForm, modelDownloadStatus, groundingSuggestions, aiQuotaHelp, searchAccessHelp, localModelCatalog } from '../public/ai-settings-view.js';
@@ -20,9 +20,9 @@ const settle = async predicate => { for (let i = 0; i < 30; i++) { if (predicate
 async function setup(t, page = 'search', jobs = [], workflows = {}) {
   const settings = { resume: 'Synthetic engineer with Python and SQL software development skills.', token: 'synthetic-token', searchDomains: 'Software engineering', searchLocation: 'Morocco and remote roles', searchLevel: 'Graduate / Entry level', searchExclude: 'senior, unpaid', searchMaxAgeDays: 30, minimumFit: 70 };
   const state = { ai: publicAI({}, credentialStore(null, {})), modelDownloads: [], settings, jobs, rankings: [], searches: [], scans: [], tailorings: [], companies: [], contacts: [], reminders: [], alerts: [], mailbox: {}, opportunities: buildOpportunities({ settings, jobs }), ...workflows };
-  const calls = [], intervals = [], network = { fail: false, searchTest: null, jobPatchError: '', browserStopError: '', localModels: [{ name: 'qwen3:4b', size: 2500000000, parameters: '4B' }] };
+  const calls = [], intervals = [], network = { fail: false, scanFailsImmediately: false, searchTest: null, jobPatchError: '', browserStopError: '', localModels: [{ name: 'qwen3:4b', size: 2500000000, parameters: '4B' }] };
   const dom = new JSDOM(html, { url: 'http://jobos.test/#' + page, runScripts: 'outside-only' });
-  Object.assign(dom.window, { stages, analyzeResume, jobUrl, dailyOpportunities, filterOpportunities, opportunityCards, applicationContacts, applicationList, searchNowButton, indeedSearchReview, orderJobs, matchesPublication, matchesOfferSource, tailoringPage, tailoringResult, emailDraftUrl, aiModelsPage, updateAIForm, modelDownloadStatus, groundingSuggestions, aiQuotaHelp, setInterval: (callback, delay) => { intervals.push({ callback, delay }); return intervals.length; }, fetch: async (path, options = {}) => {
+  Object.assign(dom.window, { stages, analyzeResume, jobUrl, dailyOpportunities, filterOpportunities, opportunityCards, applicationContacts, applicationList, searchButtons, indeedSearchReview, orderJobs, matchesPublication, matchesOfferSource, tailoringPage, tailoringResult, emailDraftUrl, aiModelsPage, updateAIForm, modelDownloadStatus, groundingSuggestions, aiQuotaHelp, setInterval: (callback, delay) => { intervals.push({ callback, delay }); return intervals.length; }, fetch: async (path, options = {}) => {
     const body = options.body ? JSON.parse(options.body) : undefined;
     calls.push({ path, method: options.method || 'GET', body });
     if (path === '/api/state' && network.fail) throw new Error('Synthetic connection loss');
@@ -55,7 +55,7 @@ async function setup(t, page = 'search', jobs = [], workflows = {}) {
     if (path === '/api/ai/search/local/setup') { state.modelDownloads = [{ id: 'local-search', status: 'running', tool: 'searxng', phase: 'Starting local search', model: 'SearXNG', createdAt: new Date().toISOString() }]; value = { id: 'local-search', status: 'running' }; }
     if (path === '/api/settings') { Object.assign(settings, body); state.opportunities.maxAgeDays = settings.searchMaxAgeDays; value = settings; }
     if (path === '/api/codex/search') { const run = { id: 'synthetic-search', status: 'running', preferences: searchPreferences(body) }; state.searches = [run]; value = run; }
-    if (path === '/api/codex/scan') { const run = { id: 'synthetic-scan', status: 'running', jobSite: body.jobSite || 'all', phase: 'Starting LinkedIn, company careers and Indeed search' }; state.scans = [run]; value = run; }
+    if (path === '/api/codex/scan') { const run = { id: 'synthetic-scan', status: network.scanFailsImmediately ? 'failed' : 'running', sourceResults: network.scanFailsImmediately ? [{ jobSite: body.jobSite, status: 'failed' }] : [], jobSite: body.jobSite || 'all', phase: 'Starting selected source' }; state.scans = [run]; value = run; }
     if (path === '/api/codex/cv-source') value = { source: starterLatex('Synthetic Python and SQL engineer.'), hash: 'synthetic-hash', exists: true };
     if (path === '/api/codex/tailor') { const run = { id: 'synthetic-tailor-' + state.tailorings.length, status: 'running', mode: body.analysisOnly ? 'analysis' : 'draft', jobId: body.jobId, language: body.language, recipientName: body.recipientName, recipientEmail: body.recipientEmail, phase: 'Reading the offer and identifying CV/email priorities' }; state.tailorings = [run, ...state.tailorings]; value = run; }
     if (path.startsWith('/api/codex/tailor/')) value = state.tailorings.find(run => run.id === path.split('/').at(-1));
@@ -71,7 +71,7 @@ test('paused Indeed shows browser instructions and an enabled explicit fresh-sea
   const { document, calls } = await setup(t, 'pipeline', [], { scans: [{ id: 'browser-run', status: 'paused', browserIndeed: true, phase: 'Complete verification, then Resume', createdAt: new Date().toISOString(), newJobIds: [] }] });
   assert.match(document.querySelector('#indeed-browser-status').textContent, /Chrome.*0.4/s);
   assert.equal(document.querySelector('[data-action="scan-now"]').disabled, false);
-  assert.equal(document.querySelector('[data-action="scan-now"]').textContent, 'Start a new search');
+  assert.equal(document.querySelector('[data-action="scan-now"]').textContent, 'Search LinkedIn');
   assert.equal(document.querySelector('[data-action="scan-now"]').getAttribute('aria-busy'), 'false');
   assert.match(document.querySelector('[data-action="scan-now"]').title, /Ends the paused Indeed step/);
   assert.ok(document.querySelector('[data-action="indeed-resume"]'));
@@ -91,13 +91,14 @@ test('finished Indeed shows unreadable links for later review without starting a
   assert.equal(panel.querySelector('layout'),null);
   assert.equal(calls.some(c=>c.method!=='GET'),false);
 });
-for (const page of ['pipeline', 'search']) test(`${page}: fresh search ends only the observed paused step before starting, without deleting records`, async t => {
+for (const page of ['pipeline', 'search']) for (const site of ['linkedin', 'indeed']) test(`${page}/${site}: fresh search ends only the observed paused step before starting, without deleting records`, async t => {
   const jobs = [{ id: 'keep', title: 'Junior engineer', company: 'Fixture', stage: 'Saved', url: 'https://example.org/job', notes: 'Keep my notes' }];
   const { dom, document, calls, state } = await setup(t, page, jobs, { scans: [{ id: 'old', status: 'paused', browserIndeed: true, newJobIds: ['keep'] }] });
-  const button = document.querySelector(page === 'pipeline' ? '[data-action="scan-now"]' : '#linkedin-search-form button:not([type])');
+  const button = document.querySelector('[data-search-site="' + site + '"]');
   button.click(); button.click();
   await settle(() => calls.some(c => c.path === '/api/codex/scan'));
   assert.equal(calls.filter(c => c.path === '/api/codex/scan').length, 1);
+  assert.equal(calls.find(c => c.path === '/api/codex/scan').body.jobSite, site);
   const stop = calls.find(c => c.path.endsWith('/old/browser'));
   assert.deepEqual(stop.body, { action: 'stop', expectedStatus: 'paused' });
   assert.ok(calls.indexOf(stop) < calls.findIndex(c => c.path === '/api/codex/scan'));
@@ -158,9 +159,9 @@ test('actual search form has posting-window controls and saves them before a man
   assert.equal(state.settings.searchMaxAgeDays, 7);
   document.querySelector('#linkedin-search-form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
   await settle(() => calls.some(c => c.path === '/api/codex/scan'));
-  await settle(() => document.querySelector('#workflow-status')?.textContent.includes('LinkedIn + Indeed search in progress'));
+  await settle(() => document.querySelector('#workflow-status')?.textContent.includes('LinkedIn search in progress'));
   const request = calls.find(c => c.path === '/api/codex/scan');
-  assert.deepEqual(request.body, { jobSite: 'all' });
+  assert.deepEqual(request.body, { jobSite: 'linkedin', includeEmployerSites: false });
   assert.equal(state.settings.searchIncludeReview, true); assert.equal(state.settings.searchMaxAgeDays, 7);
   assert.ok(calls.findIndex(c => c.path === '/api/settings') < calls.findIndex(c => c.path === '/api/codex/scan'));
   assert.equal(calls.filter(c => c.path === '/api/codex/search').length, 0);
@@ -360,26 +361,58 @@ test('actual application button starts a manual scan only when clicked and histo
   assert.equal(calls.filter(c => c.path === '/api/codex/scan').length, 1);
 });
 
-test('one search button on all main pages starts a combined workflow and shares the busy guard', async t => {
-  for (const page of ['pipeline', 'daily', 'automation']) {
+test('separate source buttons on all main pages preserve preferences and share the busy guard', async t => {
+  for (const page of ['pipeline', 'daily', 'automation']) for (const site of ['linkedin', 'indeed']) {
     const { document, calls, state } = await setup(t, page);
     assert.equal(calls.filter(call => call.method !== 'GET').length, 0);
     const preferences = JSON.stringify(state.settings);
-    assert.equal(document.querySelectorAll('[data-action="scan-now"]').length, 1);
-    assert.equal(document.querySelector('[data-action="scan-indeed"]'), null);
-    assert.match(document.querySelector('[data-action="scan-now"]').title, /LinkedIn.*Indeed/);
-    document.querySelector('[data-action="scan-now"]').click();
+    const buttons = [...document.querySelectorAll('[data-action="scan-now"]')];
+    assert.equal(buttons.length, 2);
+    assert.deepEqual(buttons.map(b => b.textContent), ['Search LinkedIn', 'Search Indeed']);
+    document.querySelector('[data-search-site="' + site + '"]').click();
     await settle(() => calls.some(call => call.path === '/api/codex/scan'));
-    await settle(() => document.querySelector('#workflow-status').textContent.includes('LinkedIn + Indeed search in progress'));
-    assert.deepEqual(calls.find(call => call.path === '/api/codex/scan').body, { jobSite: 'all' });
-    assert.equal(document.querySelector('[data-action="scan-now"]').disabled, true);
-    document.querySelector('[data-action="scan-now"]').click();
+    const label = site === 'linkedin' ? 'LinkedIn' : 'Indeed';
+    await settle(() => document.querySelector('#workflow-status').textContent.includes(label + ' search in progress'));
+    assert.deepEqual(calls.find(call => call.path === '/api/codex/scan').body, { jobSite: site, includeEmployerSites: false });
+    const current = [...document.querySelectorAll('[data-action="scan-now"]')];
+    assert.ok(current.every(b => b.disabled));
+    for (const button of current) button.click();
     assert.equal(calls.filter(call => call.path === '/api/codex/scan').length, 1);
-    assert.match(document.querySelector('#workflow-status').textContent, /LinkedIn \+ Indeed search in progress/);
     assert.equal(JSON.stringify(state.settings), preferences);
   }
 });
 
+test('a source failing before the first refresh leaves retry enabled and scoped to that source', async t => {
+  const { document, calls, network } = await setup(t, 'pipeline');
+  network.scanFailsImmediately = true;
+  document.querySelector('[data-search-site="indeed"]').click();
+  await settle(() => document.querySelector('[data-action="retry-source"]')?.disabled === false);
+  document.querySelector('[data-action="retry-source"]').click();
+  await settle(() => calls.filter(c => c.path === '/api/codex/scan').length === 2);
+  assert.deepEqual(calls.filter(c => c.path === '/api/codex/scan')[1].body, { jobSite: 'indeed', retryOf: 'synthetic-scan' });
+});
+
+test('a later LinkedIn search preserves the latest Indeed unreadable review', async t => {
+  const { document } = await setup(t, 'pipeline', [], { scans: [
+    { id: 'linkedin', jobSite: 'linkedin', status: 'completed', sourceResults: [{ jobSite: 'linkedin', status: 'completed' }] },
+    { id: 'indeed', jobSite: 'indeed', status: 'completed', sourceResults: [{ jobSite: 'indeed', checked: 1, unreadable: 1, unreadablePages: [{ url: 'https://ma.indeed.com/viewjob?jk=0123456789abcdef', type: 'detail', reason: 'Unsupported layout' }] }] }
+  ] });
+  assert.equal(document.querySelectorAll('#indeed-search-review a').length, 1);
+});
+
+test('Indeed form submit saves edited preferences and starts only Indeed', async t => {
+  const { document, calls, state } = await setup(t, 'search');
+  document.querySelector('[name="domains"]').value = 'Data engineering';
+  document.querySelector('[name="maxAgeDays"]').value = '14';
+  document.querySelector('[name="includeReview"]').checked = false;
+  document.querySelector('#linkedin-search-form [data-search-site="indeed"]').click();
+  await settle(() => calls.some(c => c.path === '/api/codex/scan'));
+  assert.deepEqual(calls.find(c => c.path === '/api/codex/scan').body, { jobSite: 'indeed', includeEmployerSites: false });
+  assert.equal(state.settings.searchDomains, 'Data engineering');
+  assert.equal(state.settings.searchMaxAgeDays, 14);
+  assert.equal(state.settings.searchIncludeReview, false);
+  assert.ok(calls.findIndex(c => c.path === '/api/settings') < calls.findIndex(c => c.path === '/api/codex/scan'));
+});
 
 test('broader-coverage checkbox can be disabled and saves an explicit false for manual requests', async t => {
   const { dom, document, calls, state } = await setup(t);
@@ -387,9 +420,9 @@ test('broader-coverage checkbox can be disabled and saves an explicit false for 
   document.querySelector('[data-action="save-search-preferences"]').click();
   await settle(() => state.settings.searchIncludeReview === false);
   document.querySelector('#linkedin-search-form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
-  await settle(() => document.querySelector('#workflow-status')?.textContent.includes('LinkedIn + Indeed search in progress'));
+  await settle(() => document.querySelector('#workflow-status')?.textContent.includes('LinkedIn search in progress'));
   assert.equal(state.settings.searchIncludeReview, false);
-  assert.deepEqual(calls.find(c => c.path === '/api/codex/scan').body, { jobSite: 'all' });
+  assert.deepEqual(calls.find(c => c.path === '/api/codex/scan').body, { jobSite: 'linkedin', includeEmployerSites: false });
 });
 
 test('active scan shows the real step and elapsed time, then clears busy state while a form remains focused', async t => {
@@ -403,7 +436,7 @@ test('active scan shows the real step and elapsed time, then clears busy state w
   await poll();
   assert.match(document.querySelector('#workflow-status').textContent, /Search completed.*8 new opportunities saved.*5 employers researched/);
   assert.equal(document.querySelector('[data-action="scan-now"]').disabled, false);
-  assert.equal(document.querySelector('[data-action="scan-now"]').textContent, '⌕ Search now');
+  assert.equal(document.querySelector('[data-action="scan-now"]').textContent, 'Search LinkedIn');
   assert.equal(document.querySelector('#search'), input); assert.equal(input.value, 'Unsaved filter');
   assert.equal(calls.filter(call => call.method === 'POST').length, 0);
 });
@@ -505,7 +538,7 @@ test('AI model form switches profiles, saves private keys without echoing them a
   await settle(() => document.querySelector('#ai-message').textContent.includes('passed'));
   dom.window.location.hash = '#search';
   await settle(() => !!document.querySelector('#linkedin-search-form'));
-  assert.match(document.querySelector('#linkedin-search-form button').textContent, /Search now/);
+  assert.match(document.querySelector('#linkedin-search-form button').textContent, /Search LinkedIn/);
   assert.match(document.querySelector('#search-results').textContent, /Google Gemini API/);
   assert.equal(calls.filter(call => ['/api/codex/scan', '/api/codex/search'].includes(call.path)).length, 0);
 });

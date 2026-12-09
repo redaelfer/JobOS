@@ -838,6 +838,37 @@ test('reviewed expiry survives restart, keeps advanced stages and posting-scoped
   });
 });
 
+for (const site of ['linkedin', 'indeed']) test(`${site}-only scans and retries retain preferences, contacts and exclusions without saving other websites`, async t => {
+  const calls = [];
+  const url = (source, n) => source === 'linkedin' ? `https://www.linkedin.com/jobs/view/5500${n}/` : `https://ma.indeed.com/viewjob?jk=${String(n).padStart(16, '0')}`;
+  const posting = n => ({ title: 'Junior Data Engineer', company: 'Fixture Employer', location: 'Morocco', postedAt: '1 day ago', description: 'Build data pipelines with Python and SQL. Contact jobs@example.org for recruitment.', url: url(site, n) });
+  const { request, store, ingest } = await setup(t, { statusChecker: async () => ({ ready: true }), researcher: async () => [], searcher: async (p, batch) => {
+    calls.push(p.jobSite); assert.equal(p.jobSite, site); assert.equal(p.includeEmployerSites, false);
+    assert.equal(p.maxAgeDays, 14); assert.equal(p.includeReview, false); assert.equal(p.exclude, 'senior, stage, PFE'); assert.ok(!('resume' in p));
+    const rows = [posting(calls.length), posting(8), posting(9), { ...posting(3), url: url(site === 'linkedin' ? 'indeed' : 'linkedin', 3) }, { ...posting(4), url: 'https://example.org/jobs/4' }, { ...posting(5), url: `https://${site}.com.evil.example/jobs/5` }];
+    batch(rows); return { jobs: rows, summary: 'Fixture source', warnings: calls.length === 1 ? ['Fixture source incomplete'] : [] };
+  } });
+  store.put('settings', { ...store.get('settings', 'main'), searchDomains: 'Data engineering', searchMaxAgeDays: 14, searchIncludeReview: false, searchExclude: 'senior, stage, PFE' });
+  const closed = ingest({ ...posting(8), stage: 'Closed', notes: 'Keep my notes' }).job;
+  const deleted = ingest(posting(9)).job;
+  await request('/api/jobs/' + deleted.id, 'DELETE');
+  const headers = { 'X-JobOS-Token': store.get('settings', 'main').token };
+  assert.equal((await request('/api/codex/scan', 'POST', { jobSite: site, includeEmployerSites: 'false' }, headers)).status, 400);
+  const run = (await request('/api/codex/scan', 'POST', { jobSite: site, includeEmployerSites: false }, headers)).body;
+  let state = await waitState(request, s => s.scans[0]?.status === 'completed');
+  assert.equal(state.scans[0].jobSite, site); assert.equal(state.scans[0].includeEmployerSites, false);
+  assert.deepEqual(state.scans[0].sourceResults.map(s => s.jobSite), [site]);
+  assert.equal(state.jobs.length, 2); assert.equal(state.scans[0].newJobIds.length, 1);
+  assert.ok(state.contacts.some(c => c.email === 'jobs@example.org'));
+  assert.equal(store.get('jobs', closed.id).stage, 'Closed'); assert.equal(store.get('jobs', closed.id).notes, 'Keep my notes');
+  assert.equal(store.list('indeedBrowserRuns').length, 0);
+  // Retry stays on the original site's posting policy even if the caller tries to broaden it.
+  assert.equal((await request('/api/codex/scan', 'POST', { jobSite: site, retryOf: run.id, includeEmployerSites: true }, headers)).status, 202);
+  state = await waitState(request, s => s.scans[0]?.status === 'completed' && s.scans[0]?.retryOf === run.id);
+  assert.deepEqual(calls, [site, site]); assert.equal(state.scans[0].newJobIds.length, 2); assert.equal(state.jobs.length, 3);
+  assert.equal(state.rankings.length, 0); assert.equal(state.tailorings.length, 0);
+});
+
 test('a failed-source retry preserves the original inbox without another LinkedIn request or CV', async t => {
   let fail=true, release; const calls=[];
   const posting=(n)=>({title:'Junior Data Engineer',company:'Sample',postedAt:'1 day ago',description:'Build data pipelines with Python and SQL for our data engineering team.',url:'https://example.org/jobs/'+n});

@@ -5,7 +5,12 @@ export function applicationContacts(item, compact = false) {
   const emails = compact ? item.emails.filter(c => c.purpose === 'recruitment').slice(0, 1) : item.emails, team = compact ? item.recruitmentTeam.slice(0, 1) : item.recruitmentTeam;
   return `<section class="application-contacts ${compact ? 'compact' : ''}"><h3>Who to contact</h3>${emails.map(c => `<div><a class="contact-email" href="mailto:${esc(encodeURIComponent(c.email))}">${esc(c.email)}</a>${compact ? '' : `<p class="help">${esc(c.status)} ${link('Source', c.sourceUrl)}</p>`}</div>`).join('')}${team.map(m => `<div><strong>${esc(m.name)}</strong><p class="help">${esc(m.role)} ${link('Profile', m.profileUrl || m.sourceUrl)}</p>${compact ? '' : `<p class="help">${esc(m.status)} ${link('Evidence', m.sourceUrl)}</p>`}</div>`).join('')}${!emails.length && !team.length ? `<p class="help">${item.contactStatus === 'research-pending' ? 'Checking for a recruiting contact' : item.contactStatus === 'source-unavailable' ? 'Couldn’t check the employer source' : item.contactStatus === 'not-researched' ? 'Employer not yet researched' : 'No published HR email found'}</p>` : ''}${compact ? `<p class="help">${emails[0]?.sourceUrl ? link('Contact source', emails[0].sourceUrl) : link('Company careers', item.careersUrl)}</p>` : `<div class="actions">${link('Company careers', item.careersUrl)} ${link('Company website', item.website)}</div>`}</section>`;
 }
-export function searchNowButton(busy = false) { return `<button type="button" class="btn primary" data-action="scan-now" title="Search LinkedIn, company career pages and Indeed" ${busy ? 'disabled' : ''}>${busy ? 'Search in progress…' : '⌕ Search now'}</button>`; }
+export function searchButtons(busy = false, submit = false) {
+  return ['linkedin', 'indeed'].map(site => {
+    const label = site === 'linkedin' ? 'LinkedIn' : 'Indeed';
+    return `<button type="${submit ? 'submit' : 'button'}" class="btn ${site === 'linkedin' ? 'primary' : ''}" data-search-site="${site}" ${submit ? `name="jobSite" value="${site}"` : 'data-action="scan-now"'} title="Search ${label} postings using your saved preferences" ${busy ? 'disabled' : ''}>Search ${label}</button>`;
+  }).join('');
+}
 export function indeedSearchReview(scan) {
   const source = scan?.sourceResults?.find(s => s.jobSite === 'indeed');
   if (!source || !['completed', 'failed'].includes(scan.status) || !Number.isFinite(source.checked)) return '';

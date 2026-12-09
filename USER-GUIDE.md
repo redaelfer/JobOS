@@ -2,6 +2,77 @@
 
 JobOS is a normal local application. You do not need this chat, Codex CLI, a coding assistant subscription or a hosted generation API to run it with downloaded Ollama models. Keep this guide with the project; **Help & local setup** inside the app also contains the essential steps.
 
+## Install on another computer (Windows)
+
+This creates a separate workspace for the person using that computer. It does not change or synchronize the original computer's preferences, CV, offers or contacts.
+
+1. Install **Node.js 24 LTS** (the tested major version; the project requires 24 or newer) from the [official Node.js download page](https://nodejs.org/en/download). npm is included. Install [Git for Windows](https://git-scm.com/install/windows), and use Chrome for the Indeed extension workflow. Close and reopen PowerShell after installation.
+2. Check the prerequisites:
+
+```powershell
+node --version
+npm.cmd --version
+git --version
+```
+
+3. Download the application and install its locked dependencies:
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\source" | Out-Null
+Set-Location "$env:USERPROFILE\source"
+git clone https://github.com/redaelfer/JobOS.git JobOS
+Set-Location .\JobOS
+npm.cmd ci
+npm.cmd run check
+npm.cmd start
+```
+
+Use `npm.cmd ci` for a fresh installation: it uses `package-lock.json`. `npm.cmd install` also installs dependencies, but can update the lockfile. If the JobOS folder already exists, open it instead of cloning over it. A GitHub **Code → Download ZIP** also works after extraction, but updating with `git pull` requires the Git clone.
+
+4. Open [JobOS on this computer](http://127.0.0.1:4317/) in Chrome. Keep the terminal running. On the first start, JobOS creates a new local database and pairing token. No `.env` file or API key is required for the local model/public-search setup.
+5. In [AI models](http://127.0.0.1:4317/#models), find **Download models on this computer**, select `qwen3:4b`, and click **Download model**. This is a separate download; npm does not install model weights. The Windows app installer installs/starts the portable Ollama runtime when needed. Wait for completion, **Refresh installed models**, then **Use this model**. Click **Test saved model**.
+6. Choose **Use local model + public search**, then **Test live search**. This setup needs no Docker or hosted LLM key. The model runs locally; finding fresh jobs and researching employers still need internet and readable websites. Model speed depends on the new computer's RAM/GPU. If the built-in Ollama installer fails, follow the manual installation in [LOCAL-SETUP.md](LOCAL-SETUP.md) using the [official Ollama Windows download](https://ollama.com/download/windows).
+7. Install the Chrome extension: open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and choose `source\JobOS\extension` under your Windows user folder. In **JobOS → Settings**, copy this new workspace's pairing token. In the extension's **Connection settings**, use `http://127.0.0.1:4317`, paste that token, and save. Refresh JobOS in the same Chrome profile. Do not reuse the original computer's token.
+8. Set the student's preferences using the next section before starting a search. For CV/email preparation, supply the student's own truthful LaTeX CV through **Settings → Master main.tex & drafts**. PDF compilation requires a separate LaTeX installation; the `.tex` and email drafts remain available if no compiler is installed. See **Daily use** below.
+
+The clone contains the application, not private `.env`, `main.tex`, `data/`, downloaded models, saved offers or API keys. Do not copy another candidate's private workspace for a new student. Docker/SearXNG, a LaTeX compiler, and FreeLLMAPI are optional separate installations; `npm ci` does not install them. Start with public search and add services only if you need them.
+
+On later days:
+
+```powershell
+Set-Location "$env:USERPROFILE\source\JobOS"
+npm.cmd start
+```
+
+Or double-click `START-JOBOS.cmd`. Stop the app with **Ctrl+C**. To update a Git clone, stop it, run `git pull --ff-only`, then `npm.cmd ci`, and start it again. Reload the extension if its files changed. If Git reports local changes, keep those changes and resolve them before updating; do not discard private work.
+
+## Networking PFE student profile
+
+On the **new computer**, open [Settings → Search preferences](http://127.0.0.1:4317/#search). Replace the software/data graduate defaults with:
+
+| Field | Value |
+| --- | --- |
+| Your target domains | `Réseaux, Systèmes et réseaux, Network engineering, Network administration, Network security, Télécommunications` |
+| Preferred location | `Morocco` (change it if the student wants another country) |
+| Experience level | `Internship` |
+| Exclude terms | `senior, lead, manager, responsable, confirmé, expert` |
+| Posted within | `Last 30 days` |
+| Broader coverage | Checked to include older/undated readable postings for manual availability review |
+
+Click **Save domains**. In **Indeed search connection** on the same page, set:
+
+- **Indeed source:** `Chrome session · JobOS extension (recommended)`.
+- **Indeed opportunities:** `Use general location and experience preferences`.
+- Click **Save Indeed settings**.
+
+Remove `PFE`, `stage`, `internship`, `intern` and `stagiaire` from **Exclude terms** if present. Those terms actively exclude the internships the student wants. PFE means *projet de fin d'études*; recruiters also use *stage de fin d'études*. Remove `unpaid` too if the student wants to see unpaid internships; retain it only if they want to exclude them. The graduate-specific **Morocco roles + junior remote** preset is not the appropriate choice for this profile.
+
+**Current matching limitation:** Internship is a search preference, not a strict “PFE only” contract filter. Networking uses custom domain text matching, rather than the expanded software/data role families. Searches may include ordinary employment or miss unusual wording. Review the contract, student eligibility, location and required dates in each description. To run a narrower follow-up search, replace the domains with `PFE réseaux, Stage réseaux, Stage systèmes, Network internship, Network intern, Stage télécommunications`, save, then start a new search. These phrases are narrower and can miss relevant offers, so keep the broader profile for coverage. Do not add `PFE` alone as a domain: that would cover unrelated fields.
+
+Open **Offers** and choose **Search LinkedIn** or **Search Indeed**. Each searches only the selected site; start the other separately when ready. Keep the Indeed controller and its browsing tab open. Matching readable offers are saved, up to 100 distinct Indeed matches per run. Unreadable pages are skipped and retained as links for manual review; a dedicated “retry all unreadable” batch is not implemented. Verification/sign-in still require the student's action. A paused run keeps its original preference snapshot: start a new search after changing the profile.
+
+Use the student's own CV and actual networking projects/skills for tailoring. JobOS can draft the CV and HR email, but the student must review them and send the email themselves. No coding assistant account is required for this setup.
+
 ## Start it
 
 Prerequisites: Node.js 24 or newer, this project folder, and its npm dependencies. The optional SearXNG route also requires Docker Desktop. Install dependencies once with internet access:
@@ -28,7 +99,7 @@ Doctor uses local HTTP checks and prints setup facts only. It does not generate 
 
 For graduate employment searches across LinkedIn and Indeed, add `PFE, stage, internship, intern, stagiaire` to **Exclude terms** and save your search preferences. This excludes internship openings, including **projet de fin d’études**, **stage de fin d’études** and pre-employment internships. Previous internships mentioned as accepted experience in a regular job do not exclude that job. Start a fresh search after changing these terms; a paused Indeed run keeps its old preference snapshot.
 
-For Indeed search coverage, open **Settings → Search preferences → Indeed search connection** and select **Indeed opportunities → Morocco roles + junior remote**, then **Save Indeed settings**. The next manual Search now includes relevant Morocco roles even without “junior” in the title, excludes explicit advanced requirements, and keeps remote roles only with junior/entry-level evidence and no recognized country restriction excluding Morocco. Read the eligibility warnings before applying. Existing saved offers stay available for your own review; this setting does not clean them up automatically or change LinkedIn searches.
+For Indeed search coverage, open **Settings → Search preferences → Indeed search connection** and select **Indeed opportunities → Morocco roles + junior remote**, then **Save Indeed settings**. The next Search Indeed includes relevant Morocco roles even without “junior” in the title, excludes explicit advanced requirements, and keeps remote roles only with junior/entry-level evidence and no recognized country restriction excluding Morocco. Read the eligibility warnings before applying. Existing saved offers stay available for your own review; this setting does not clean them up automatically or change LinkedIn searches.
 
 ## Download a model from the app
 
@@ -55,14 +126,14 @@ npm run model:download -- qwen3:4b --use
 
 These commands use the same authenticated download workflow and show progress. They do not require a coding model or an Ollama command on PATH. Use another terminal for them; keep the JobOS server terminal running. A conflicting active AI workflow is rejected. After switching, test the model in the app.
 
-## Search LinkedIn, then Indeed
+## Search LinkedIn or Indeed
 
 1. Restart JobOS after updating the code. In **Chrome**, open `chrome://extensions` and reload the unpacked **JobOS** extension. Its version must be **0.4.1** or newer. For first installation, Load unpacked selects the `extension` folder in this project.
 2. Open [JobOS](http://127.0.0.1:4317/) in the same Chrome profile and refresh the page. The Codex in-app browser cannot run the Chrome extension.
 3. In **Settings → Search preferences → Indeed search connection**, leave **Chrome session** selected. Check Indeed browser setup only checks extension presence; live access can still fail.
-4. Click **Search now** once. LinkedIn/company careers run first. Partial successes remain saved even if a source is throttled. The Indeed controller opens afterward; on first use, click **Allow access to Indeed**.
+4. Choose **Search LinkedIn** to search LinkedIn postings, or **Search Indeed** to open the Indeed controller directly. Neither starts the other site. On first Indeed use, click **Allow access to Indeed**. Each source retains saved results, employer/contact research, preference/date filters and deduplication. Partial successes remain saved if a source is throttled. Both buttons share the workflow guard; wait for an active search or draft to finish.
 5. Keep Chrome, the JobOS server and the controller open. You do not have to open Indeed in advance. If asked to verify/sign in, use **Open Indeed tab**, complete it yourself, return to the controller and click **Resume**. JobOS never solves a challenge.
-6. Unsupported layouts and loading timeouts are skipped automatically, with their links and missing-field reasons saved for **Indeed search review** on Offers after the search finishes. These pages are not added as detected jobs. Verification, sign-in, unexpected navigation and connection loss still pause; **Stop Indeed · keep saved offers** ends just that step. A paused search does not hold the AI-model lock. Resume uses the preferences captured when that search began. After a server/browser restart, use **Open / resume Indeed** in JobOS to continue the saved cursor. **Start a new search** ends the paused Indeed step, keeps its saved offers/contacts and searches again from LinkedIn using your current preferences. Paused does not mean loading.
+6. Unsupported layouts and loading timeouts are skipped automatically, with their links and missing-field reasons saved for **Indeed search review** on Offers after the search finishes. These pages are not added as detected jobs. Verification, sign-in, unexpected navigation and connection loss still pause; **Stop Indeed · keep saved offers** ends just that step. A paused search does not hold the AI-model lock. Resume uses the preferences captured when that search began. After a server/browser restart, use **Open / resume Indeed** in JobOS to continue the saved cursor. Choosing either search button ends the paused Indeed step, keeps its saved offers/contacts and starts only the chosen site using your current preferences. Open / resume Indeed instead continues the saved cursor. Paused does not mean loading.
 
 Readable roles are checked against saved fields/level/exclusions and the date window. Older/undated roles remain marked for review when broader coverage is enabled. Posting identity deduplicates variants; closed, expired and deleted offers stay excluded, while a distinct posting at the same employer may appear. Recruiting research uses the separate configured web source and can still be blocked. Nothing is applied to or sent automatically.
 
@@ -70,7 +141,7 @@ To use your configured search API or the older public-server path instead, choos
 
 ## Close several offers together
 
-To show just one site's offers, click **LinkedIn** or **Indeed** in the Source buttons above the list. **All sources** shows all posting sites again, including employer pages. This combines with your other filters and does not change where Search now searches.
+To show just one site's offers, click **LinkedIn** or **Indeed** in the Source buttons above the list. **All sources** shows all posting sites again, including employer pages. This combines with your other filters and does not start or change either search.
 
 In **Offers**, tick the boxes in the rightmost **Select** column. Click **Close selected (N)** above the list to close them in one click. The header checkbox selects every visible eligible offer; **Clear selection** unchecks them. Filters remove hidden offers from the selection, and newly detected offers stay unchecked. Contacts, notes and CV/email drafts remain saved. Use **Stage → Closed** to see or reopen closed offers. A different posting from the same company can still appear.
 
@@ -98,7 +169,7 @@ node scripts/setup-local-search.js
 
 The SearXNG service is bound to `127.0.0.1:8888`. Its container is named `jobos-searxng`. Setup reuses the owned container and its configuration; it does not delete an unrelated container with that name.
 
-After this one-time setup, **Search now** automatically starts Docker Desktop on Windows and the installed JobOS search container if needed. Progress appears in the current search while the Docker engine starts, with a two-minute readiness limit. Keep JobOS open. If startup fails, open Docker Desktop to complete any initial setup or check its error, then retry. Search does not install Docker or download a missing container image; use **Install / start local search** for initial setup. A custom search port/address remains manually managed. The app does not start services when you merely open it, and does not enable scheduled searches. Docker may keep running after a search finishes.
+After this one-time setup, a search using **Local SearXNG** automatically starts Docker Desktop on Windows and the installed JobOS search container if needed. Progress appears in the current search while the Docker engine starts, with a two-minute readiness limit. Keep JobOS open. If startup fails, open Docker Desktop to complete any initial setup or check its error, then retry. Search does not install Docker or download a missing container image; use **Install / start local search** for initial setup. A custom search port/address remains manually managed. The app does not start services when you merely open it, and does not enable scheduled searches. Docker may keep running after a search finishes.
 
 ## Understand the repeated HTTP 429 error
 
@@ -109,7 +180,7 @@ Check **AI models → Live search source**. For the local setup it should be **L
 ## Daily use
 
 1. In **Settings → Search preferences**, save your domains, experience level, location and date window once. A new workspace starts with data science, ML, AI engineering, full-stack and data engineering; graduate/entry level; Morocco and eligible remote roles; and 30 days. Existing preferences are kept.
-2. Open **Offers** and click **Search now**. No CV is needed and searches are manual. Verified batches appear as they arrive. Choose **New in last search** to isolate what was actually added. If a source fails, retry just that source; its results join the original search. LinkedIn has no fixed result quota. Indeed stops at 100 distinct matching offers per search; it may check more pages to find them. Older/undated postings are marked for availability review; an unknown date is not a new publication.
+2. Open **Offers** and click **Search LinkedIn** or **Search Indeed**. No CV is needed and searches are manual. Verified batches appear as they arrive. Choose **New in last search** to isolate what was actually added. If a source fails, retry just that source; its results join the original search. LinkedIn has no fixed result quota. Indeed stops at 100 distinct matching offers per search; it may check more pages to find them. Older/undated postings are marked for availability review; an unknown date is not a new publication.
 3. Read the posting, keywords and contact evidence. Published recruiting addresses appear first. Employer lookup runs separately. A general business address, a contact published for an earlier vacancy, or an unconfirmed professional profile is not a verified HR email.
 4. For a role you want, click **Tailor CV & email**. Save your accurate master `main.tex` once via **Settings → Master main.tex & drafts**. JobOS analyzes the requirements and drafts using this master, without a second CV upload. The offer language is selected by default (French/English); change it if needed. Review the separate CV and use **Copy recipient**, **Copy subject** and **Copy body**. Nothing is sent automatically.
 5. Use **Close** to skip an offer. Use **Check saved offers in browser** to find postings that explicitly stopped accepting applications. Review each notice and link, then select **Move to Expired** or **Expire all confirmed**. See archived postings with **Stage → Expired**. The archive keeps contacts, notes and drafts; jobs you already applied for also keep their application stage. A different posting from that employer can still appear.
