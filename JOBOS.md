@@ -1,4 +1,12 @@
-# JobOS: junior software engineering job search
+# JobOS Student Edition
+
+This branch serves students seeking a final-year internship in Morocco. Launch with `npm start` in a source checkout or `DEMARRER-JOBOS.cmd` in the Windows release. The launcher uses a separate directory under local app data. Keep the personal graduate workspace and its CV out of student builds.
+
+On first launch the student profile selects networking, systems, telecoms, cybersecurity, cloud and DevOps. Search is manual and source-specific. Show PFE first, retain other matching internships separately, and preserve all user records. Search can run before the optional model installation. Employer lookups wait for a successful model test. The local model, extension and PDF compiler are separate setup steps. Never send an application automatically.
+
+The remaining notes describe the shared workflow and graduate defaults on master.
+
+## Graduate workflow
 
 JobOS helps a junior software engineer find LinkedIn, Indeed and official employer job offers, identify a person or published recruitment address to contact, and prepare a truthful CV and email for each opportunity. It keeps the whole workflow in one local workspace.
 

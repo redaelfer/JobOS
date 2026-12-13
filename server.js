@@ -7,6 +7,7 @@ import { resolve, extname, dirname, join } from 'node:path';
 import { employerInbox, preservePostingContacts } from './lib/employer-inbox.js';
 import { offerLanguage } from './public/offer-language.js';
 import { openStore } from './lib/store.js';
+import { studentDefaults, internshipKind } from './lib/student.js';
 import { setupLocalSearch, ensureLocalSearch } from './lib/local-search.js';
 import { clean, validateJob, matchJob, jobUrl } from './lib/domain.js';
 import { extractEmailJobs, pollMailbox, mailboxConfigured } from './lib/email.js';
@@ -25,11 +26,11 @@ import { createHash } from 'node:crypto';
 import { scanSites } from './lib/job-sites.js';
 import { validateTailoringAnalysis, tailoringAnalysisVersion } from './lib/tailoring-analysis.js';
 const root = fileURLToPath(new URL('./public/', import.meta.url));
-export function createApp({ dbPath = resolve('data/jobos.sqlite'), cvPath = resolve('main.tex'), artifactRoot = resolve('data/applications'), latexCompiler, tailorer, analyzer, ranker, searcher, researcher, hydrator = hydrateSavedJobs, statusChecker, credentialsPath = dbPath === ':memory:' ? null : join(dirname(dbPath), 'ai-credentials.json'), aiFactory = createAIBackend, aiOptions = {}, localSetup = setupLocalModel, localModels = listLocalModels, searchSetup = setupLocalSearch, searchReady = ensureLocalSearch, availabilityFetcher, credentialEnv = process.env } = {}) {
-  const store = openStore(dbPath);
+export function createApp({ student = false, dbPath = resolve('data/jobos.sqlite'), cvPath = resolve('main.tex'), artifactRoot = resolve('data/applications'), latexCompiler, tailorer, analyzer, ranker, searcher, researcher, hydrator = hydrateSavedJobs, statusChecker, credentialsPath = dbPath === ':memory:' ? null : join(dirname(dbPath), 'ai-credentials.json'), aiFactory = createAIBackend, aiOptions = {}, localSetup = setupLocalModel, localModels = listLocalModels, searchSetup = setupLocalSearch, searchReady = ensureLocalSearch, availabilityFetcher, credentialEnv = process.env } = {}) {
+  const store = openStore(dbPath, student ? studentDefaults : {});
   const credentials = credentialStore(credentialsPath, credentialEnv);
   const aiSnapshot = () => publicAI(store.get('settings', 'main').ai, credentials);
-  const backend = () => { const provider = aiFactory(store.get('settings', 'main').ai, credentials, aiOptions); return { ...provider, status: statusChecker || provider.status, tailor: tailorer || provider.tailor, analyzeTailoring: analyzer || provider.analyzeTailoring, rank: ranker || provider.rank, search: searcher || provider.search, research: researcher || provider.research }; };
+  const backend = (config = store.get('settings', 'main').ai) => { const provider = aiFactory(config, credentials, aiOptions); return { ...provider, status: statusChecker || provider.status, tailor: tailorer || provider.tailor, analyzeTailoring: analyzer || provider.analyzeTailoring, rank: ranker || provider.rank, search: searcher || provider.search, research: researcher || provider.research }; };
   const prepareSearch = async progress => {
     const ai = aiSnapshot();
     if (ai.provider !== 'codex' && ai.searchProvider === 'searxng') await searchReady(ai.searchBaseUrl, progress);
@@ -37,7 +38,16 @@ export function createApp({ dbPath = resolve('data/jobos.sqlite'), cvPath = reso
   const cv = cvWorkspace(cvPath, artifactRoot, latexCompiler);
   let polling = false, mailbox = { configured: mailboxConfigured(), lastCheck: null, error: null };
   let activeRun = false;
-  const employers = employerInbox(store, backend, () => activeRun || indeed.active());
+  const waitingForModel = () => student && !store.get('settings', 'main').studentModelReady;
+  const employers = employerInbox(store, backend, () => activeRun || indeed.active(), waitingForModel);
+  function enableStudentResearch(ai) {
+    const settings = store.get('settings', 'main');
+    store.put('settings', { ...settings, ...(ai ? { ai } : {}), studentModelReady: true });
+    for (const task of store.list('employerQueue')) {
+      if (task.status === 'waiting_model') store.put('employerQueue', { ...task, status: 'pending' });
+    }
+    employers.schedule();
+  }
   const indeed = indeedBrowser(store, { saveJob: (job, runId) => { const result = ingest(job); if (result.created) employers.enqueue(result.job, runId); return result; }, isExcluded: job => isExcluded(job), busy: () => activeRun || availabilityReport(store)?.status === 'running', changed: () => employers.schedule() });
   const workflowBusy = () => activeRun || indeed.active();
   const postingId = url => createHash('sha256').update(jobUrl(url)).digest('hex');
@@ -82,7 +92,7 @@ export function createApp({ dbPath = resolve('data/jobos.sqlite'), cvPath = reso
     updateAlert(created);
     return { job: created, created: true };
   }
-  const opportunities = () => buildOpportunities({ jobs: store.list('jobs'), rankings: store.list('rankings'), pendingEmployers: store.list('employerQueue').filter(t => t.status === 'pending').map(t => t.name), companies: store.list('companies'), contacts: store.list('contacts'), settings: store.get('settings', 'main') });
+  const opportunities = () => buildOpportunities({ jobs: store.list('jobs'), rankings: store.list('rankings'), pendingEmployers: store.list('employerQueue').filter(t => ['pending', 'waiting_model'].includes(t.status)).map(t => t.name), companies: store.list('companies'), contacts: store.list('contacts'), settings: store.get('settings', 'main') });
   async function checkMail() {
     if (polling) return { busy: true };
     polling = true;
@@ -124,12 +134,14 @@ export function createApp({ dbPath = resolve('data/jobos.sqlite'), cvPath = reso
         if (body.mode === 'browser') return send(202, startBrowserReview(store));
         return send(202, startAvailabilityCheck(store, availabilityFetcher));
       }
+      if (path === '/api/student/health' && req.method === 'GET' && student) return send(200, { edition: 'JobOS-Student' });
       if (path === '/api/state' && req.method === 'GET') {
         indeed.pending(); // Detect a disconnected controller and release its workflow lock.
         const jobs = store.list('jobs');
+        if (student) for (const job of jobs) job.internshipKind = internshipKind(job);
         const level = store.get('settings', 'main').searchLevel;
         const hiddenAlertIds = new Set(jobs.filter(j => j.expiredAt || j.stage === 'Closed' || outsideEntryLevel(j, level)).map(j => j.id));
-        return send(200, { availabilityCheck: availabilityReport(store), employerLookupsPending: store.list('employerQueue').filter(t => t.status === 'pending').length, ai: aiSnapshot(), modelDownloads: store.list('modelDownloads').slice(0, 1), jobs, dismissedJobUrls: dismissedUrls(), contacts: store.list('contacts'), reminders: store.list('reminders'), alerts: store.list('alerts').filter(a => !hiddenAlertIds.has(a.jobId)), settings: store.get('settings', 'main'), mailbox, rankings: store.list('rankings').slice(0, 10), searches: store.list('searches').slice(0, 5), companies: store.list('companies'), scans: store.list('scans').slice(0, 10), opportunities: opportunities(), tailorings: store.list('tailorings').slice(0, 20).map(({ latex, email, changes, questions, analysis, ...run }) => run) });
+        return send(200, { ...(student ? { student: true, waitingEmployers: store.list('employerQueue').filter(t => t.status === 'waiting_model').length } : {}), availabilityCheck: availabilityReport(store), employerLookupsPending: store.list('employerQueue').filter(t => t.status === 'pending').length, ai: aiSnapshot(), modelDownloads: store.list('modelDownloads').slice(0, 1), jobs, dismissedJobUrls: dismissedUrls(), contacts: store.list('contacts'), reminders: store.list('reminders'), alerts: store.list('alerts').filter(a => !hiddenAlertIds.has(a.jobId)), settings: store.get('settings', 'main'), mailbox, rankings: store.list('rankings').slice(0, 10), searches: store.list('searches').slice(0, 5), companies: store.list('companies'), scans: store.list('scans').slice(0, 10), opportunities: opportunities(), tailorings: store.list('tailorings').slice(0, 20).map(({ latex, email, changes, questions, analysis, ...run }) => run) });
       }
       if (path === '/api/opportunities' && req.method === 'GET') {
         const feed = opportunities();
@@ -147,7 +159,7 @@ export function createApp({ dbPath = resolve('data/jobos.sqlite'), cvPath = reso
           if (workflowBusy()) return send(409, { error: 'Wait for the current AI workflow or model download before changing providers.' });
           if ((origin && !body.expectedRevision) || ('expectedRevision' in body && body.expectedRevision !== aiSnapshot().revision)) return send(409, { error: 'AI settings changed or this page is outdated. Reload saved settings in AI models before saving.' });
           const settings = store.get('settings', 'main'), config = updateAIConfig(settings.ai, body);
-          credentials.save(body.keys, body.clearKeys); store.put('settings', { ...settings, ai: config });
+          credentials.save(body.keys, body.clearKeys); store.put('settings', { ...settings, ai: config, ...(student ? { studentModelReady: false } : {}) });
           return send(200, aiSnapshot());
         }
         if (path === '/api/ai/models' && req.method === 'GET') return send(200, { models: await backend().models() });
@@ -163,7 +175,7 @@ export function createApp({ dbPath = resolve('data/jobos.sqlite'), cvPath = reso
             const installed = await localModels();
             if (!installed.some(item => item.name === model || item.name === model + ':latest')) throw new Error('Download this model before using it.');
             const settings = store.get('settings', 'main');
-            store.put('settings', { ...settings, ai: updateAIConfig(settings.ai, { provider: 'ollama', model, baseUrl: 'http://127.0.0.1:11434' }) });
+            store.put('settings', { ...settings, ...(student ? { studentModelReady: false } : {}), ai: updateAIConfig(settings.ai, { provider: 'ollama', model, baseUrl: 'http://127.0.0.1:11434' }) });
             return send(200, aiSnapshot());
           } finally { activeRun = false; employers.schedule(); }
         }
@@ -178,9 +190,15 @@ export function createApp({ dbPath = resolve('data/jobos.sqlite'), cvPath = reso
           if (workflowBusy()) return send(409, { error: 'Wait for the current AI workflow before testing a model.' });
           if ('expectedRevision' in body && body.expectedRevision !== aiSnapshot().revision) return send(409, { error: 'AI settings changed. Reload saved settings in AI models before testing.' });
           activeRun = true;
-          try { return send(200, path === '/api/ai/search-test' ? await backend().testSearch() : await backend().status('rank', true)); } finally { activeRun = false; employers.schedule(); }
+          try {
+            const result = path === '/api/ai/search-test' ? await backend().testSearch() : await backend().status('rank', true);
+            if (student && path === '/api/ai/test' && result.ready) enableStudentResearch();
+            return send(200, result);
+          } finally { activeRun = false; employers.schedule(); }
         }
         if (path === '/api/ai/local/setup' && req.method === 'POST') {
+          const guided = student && body.studentSetup === true;
+          if (guided && (body.model !== 'qwen3:4b' || !body.expectedRevision)) throw new Error('Use the student setup button to install Qwen.');
           if (workflowBusy()) return send(409, { error: 'An AI workflow or model download is already running.' });
           if ('expectedRevision' in body && body.expectedRevision !== aiSnapshot().revision) return send(409, { error: 'AI settings changed. Reload saved settings before downloading.' });
           const profile = aiSnapshot().profiles.ollama;
@@ -188,8 +206,21 @@ export function createApp({ dbPath = resolve('data/jobos.sqlite'), cvPath = reso
           if (/cloud/i.test(model)) throw new Error('Choose a downloaded local model, not a cloud model.');
           if (body.model === undefined && profile.baseUrl !== 'http://127.0.0.1:11434') throw new Error('Portable setup uses http://127.0.0.1:11434. Set that local address first.');
           activeRun = true;
-          let run = store.put('modelDownloads', { status: 'running', phase: 'Preparing local Ollama', model, createdAt: new Date().toISOString() });
-          Promise.resolve().then(() => localSetup(model, phase => { run = store.put('modelDownloads', { ...run, phase }); })).then(() => store.put('modelDownloads', { ...run, status: 'completed', phase: 'Download complete. Refresh installed models, click Use this model, then Test saved model.', completedAt: new Date().toISOString() })).catch(() => store.put('modelDownloads', { ...run, status: 'failed', completedAt: new Date().toISOString(), error: 'Local setup could not finish. Check available disk space/network, install Ollama from its official site if needed, then retry.' })).finally(() => { activeRun = false; employers.schedule(); });
+          let run = store.put('modelDownloads', { status: 'running', studentSetup: guided, phase: guided ? 'Préparation d’Ollama' : 'Preparing local Ollama', model, createdAt: new Date().toISOString() });
+          const progress = phase => { run = store.put('modelDownloads', { ...run, phase }); };
+          Promise.resolve().then(async () => {
+            if (guided) await employers.wait();
+            const installed = guided && await localModels().catch(() => []);
+            if (!installed || !installed.some(item => item.name === model)) await localSetup(model, progress);
+            if (guided) {
+              progress('Vérification du modèle local…');
+              const config = updateAIConfig(store.get('settings', 'main').ai, { provider: 'ollama', model, baseUrl: 'http://127.0.0.1:11434' });
+              const result = await backend(config).status('rank', true);
+              if (!result.ready) throw new Error('Local model test failed');
+              enableStudentResearch(config);
+            }
+            store.put('modelDownloads', { ...run, status: 'completed', phase: guided ? 'Ollama et Qwen sont prêts.' : 'Download complete. Refresh installed models, click Use this model, then Test saved model.', completedAt: new Date().toISOString() });
+          }).catch(() => store.put('modelDownloads', { ...run, status: 'failed', completedAt: new Date().toISOString(), error: guided ? 'Installation ou test interrompu. Vérifiez la connexion, la mémoire et l’espace disque, puis réessayez.' : 'Local setup could not finish. Check available disk space/network, install Ollama from its official site if needed, then retry.' })).finally(() => { activeRun = false; employers.schedule(); });
           return send(202, { id: run.id, status: run.status });
         }
         return send(404, { error: 'AI endpoint not found.' });

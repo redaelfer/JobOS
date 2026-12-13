@@ -1,4 +1,39 @@
-# JobOS
+# JobOS Étudiant · Stages PFE au Maroc
+
+**[Télécharger pour Windows x64](https://redaelfer.github.io/JobOS/)** · [ZIP et empreinte SHA-256](https://github.com/redaelfer/JobOS/releases/tag/student-v1.0.0) · [Guide en français](LISEZ-MOI.txt)
+
+Extrayez tout le ZIP **JobOS-Student-Windows-x64.zip** et double-cliquez sur `DEMARRER-JOBOS.cmd`. Le fichier **Source code** de GitHub est réservé au développement. Seul le ZIP Windows contient Node.js et les dépendances.
+
+1. Cliquez sur **Search LinkedIn** pour trouver des stages au Maroc en réseaux, systèmes, télécoms, cybersécurité, cloud et DevOps. Consultez **PFE** en premier, puis **Other internships** ou **All internships**.
+2. Pour **Search Indeed**, suivez **Bien démarrer** pour installer l’extension Chrome et associer votre jeton local. Les deux recherches restent indépendantes.
+3. Pour la recherche de contacts RH et les brouillons, choisissez **Installer l’IA locale**. Le téléchargement d’Ollama et de Qwen3 4B est facultatif et peut prendre plusieurs Go. Importez votre propre `main.tex`. Relisez le CV et le message avant tout envoi.
+
+Les données locales sont dans `%LOCALAPPDATA%\JobOS-Student`. Fermez JobOS et sauvegardez ce dossier avant une mise à jour. L’édition pour jeunes diplômés reste sur [master](https://github.com/redaelfer/JobOS/tree/master).
+
+## Développement sur cette branche
+
+Avec Git, Node.js 24 et npm sous Windows x64, lancez ces commandes depuis le dépôt sur `codex/network-student`.
+
+```powershell
+npm.cmd ci
+npm.cmd start
+```
+
+Pour valider et préparer une version Windows, utilisez un autre terminal.
+
+```powershell
+npm.cmd test
+npm.cmd run check
+npm.cmd run build:student
+node scripts/check-student-zip.js
+node scripts/check-offers-browser.js --student --page
+```
+
+Les fichiers à distribuer se trouvent dans `output/student/` après compilation. Le site statique de téléchargement est dans `docs/`. Voir [TESTING.md](TESTING.md) pour les conditions de test.
+
+## Shared JobOS reference
+
+The following documentation covers the original graduate edition and optional tools. For student startup, defaults and data paths use the instructions above.
 
 The [separate FreeLLMAPI app](FREELLMAPI.md) has its own gateway, private state and Codex/Claude Code launch commands. It lives at `../freellmapi`, beside `JOB`. Open it as its own VS Code folder. Select **Configure FreeLLMAPI** inside JobOS to use the same gateway for app workflows.
 

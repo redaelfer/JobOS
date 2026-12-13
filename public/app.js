@@ -9,7 +9,46 @@ import { helpPage } from '/help-view.js';
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const route = () => ['', 'daily', 'offers'].includes(location.hash.slice(1)) ? 'pipeline' : location.hash.slice(1);
-let lastSearchOnly = false;
+let lastSearchOnly = false, internshipFilter = 'pfe';
+let guideOpen;
+function studentGuide() {
+  if (!state.student) return '';
+  const ready = state.settings.studentModelReady;
+  const model = state.modelDownloads?.[0];
+  const installing = model?.studentSetup && model.status === 'running';
+  const failed = model?.studentSetup && model.status === 'failed';
+  const installed = document.documentElement.dataset.jobosIndeedSearch === '1';
+  const ai = installing ? '<p role="status">' + esc(model.phase) + '</p>' : ready ? '<strong>Modèle testé et activé</strong>' : '';
+  const action = installed ? 'Extension détectée' : 'Installer l’extension';
+  return `<details class="panel student-guide" lang="fr" ${(guideOpen ?? !state.jobs.length) || installing ? 'open' : ''}>
+    <summary>Bien démarrer <span>Guide étudiant</span></summary>
+    <p>Votre recherche est prête. Cliquez sur <b>Search LinkedIn</b> pour commencer sans IA. Les stages de fin d’études apparaissent dans <b>PFE</b>. Consultez aussi <b>Other internships</b>.</p>
+    <div class="student-steps">
+      <section><h3>01 · Indeed et capture</h3>
+        <p>Dans Chrome, ouvrez <code>chrome://extensions</code>. Activez le mode développeur, puis choisissez <b>Charger l’extension non empaquetée</b> et sélectionnez le dossier <code>extension</code> extrait du ZIP.</p>
+        <p>Dans <b>Connection settings</b>, saisissez <code>${esc(location.origin)}</code>, collez votre jeton privé et enregistrez. Actualisez JobOS.</p>
+        ${btn('Copier mon jeton', 'copy-token')} <small>${action}</small></section>
+      <section><h3>02 · IA locale</h3>
+        <p>Ollama et Qwen3 4B préparent vos brouillons et recherchent les contacts RH. Prévoyez plusieurs Go et gardez JobOS ouvert pendant le téléchargement.</p>
+        ${state.waitingEmployers ? '<p>' + state.waitingEmployers + ' entreprise(s) en attente du modèle.</p>' : ''}
+        ${ai}${failed ? '<p role="alert">' + esc(model.error) + '</p>' : ''}
+        ${!ready && !installing ? btn(failed ? 'Réessayer l’installation' : 'Installer l’IA locale', 'student-ai', 'primary') : ''}
+        <a class="text-link" href="#models">Modèles et réglages</a></section>
+      <section><h3>03 · Mon CV</h3>
+        <p>Importez votre propre modèle LaTeX. Sur une offre, choisissez <b>Tailor CV &amp; email</b> pour préparer une candidature. Vérifiez le résultat avant tout envoi.</p>
+        <a class="btn" href="#tailor">Charger mon main.tex</a>
+        <a class="text-link" href="#search">Modifier mes préférences</a></section>
+    </div></details>`;
+}
+function studentFilters() {
+  if (!state.student || state.settings.searchLevel !== 'Internship') return '';
+  const jobs = visibleOffers(false);
+  const tabs = [['pfe', 'PFE'], ['other', 'Other internships'], ['all', 'All internships']];
+  return '<div class="tabs offer-source-filter student-filters" role="group" aria-label="Internship type"><span>Internship</span>' + tabs.map(([kind,label]) => {
+    const count = jobs.filter(j => kind === 'all' || j.internshipKind === kind).length;
+    return btn(label + ' (' + count + ')', 'internship-filter', internshipFilter === kind ? 'selected' : '', 'data-kind="' + kind + '" aria-pressed="' + (kind === internshipFilter) + '"');
+  }).join('') + '</div>';
+}
 const selectedOffers = new Map();
 let closingSelected = false;
 let state, page = route(), query = '', view = page === 'board' ? 'board' : 'list', filter = 'Saved', jobOrder = 'detected', jobPosted = 'all', jobSource = 'all', toastTimer;
@@ -116,7 +155,7 @@ function updateWorkflowStatus() {
   if (!connectionLost && latest?.run.status === 'failed') target.querySelector('.workflow-status > div').insertAdjacentHTML('beforeend', aiQuotaHelp(latest.run.error));
   if (!connectionLost && latest?.run.status === 'failed' && ['scans', 'searches'].includes(latest.kind)) target.querySelector('.workflow-status > div').insertAdjacentHTML('beforeend', searchAttemptNotice(latest.run));
   if (!connectionLost && accessHelp) target.querySelector('.workflow-status > div').insertAdjacentHTML('beforeend', accessHelp);
-  document.querySelectorAll('[data-search-site], [data-action="retry-source"], #codex-rank-form button, #tailor-form button, #ai-config-form button, [data-action="setup-local-model"], [data-action="use-local-model"], [data-action="use-local-search"], [data-action="setup-local-search"], #local-model-download-form button, [data-action="use-installed-model"]').forEach(button => { button.disabled = connectionLost || codexBusy(); });
+  document.querySelectorAll('[data-search-site], [data-action="retry-source"], [data-action="student-ai"], #codex-rank-form button, #tailor-form button, #ai-config-form button, [data-action="setup-local-model"], [data-action="use-local-model"], [data-action="use-local-search"], [data-action="setup-local-search"], #local-model-download-form button, [data-action="use-installed-model"]').forEach(button => { button.disabled = connectionLost || codexBusy(); });
   updateSearchControls();
   let panel = $('#indeed-browser-status'); if (!panel) { panel = document.createElement('div'); panel.id = 'indeed-browser-status'; target.after(panel); } panel.innerHTML = indeedPanel();
   const aiForm = $('#ai-config-form'), searchTest = $('[data-action="ai-search-test"]');
@@ -169,13 +208,19 @@ function btn(label, action, cls = '', attrs = '') { return `<button type="button
 const options = (items, selected) => items.map(v => `<option ${v === selected ? 'selected' : ''}>${esc(v)}</option>`).join('');
 function render() {
   if (!titles[page]) page = 'pipeline';
+  if (state.student) {
+    document.title = 'JobOS Étudiant · Stages PFE';
+    $('.brand .beta').textContent = 'PFE';
+    $('.workspace small').textContent = 'JobOS Student Edition';
+    if ($('.student-guide')) guideOpen = $('.student-guide').open;
+  }
   $('#breadcrumb').textContent = titles[page]; $('#job-count').textContent = state.jobs.filter(j => j.stage === 'Saved' && !j.expiredAt).length; $('#alert-count').textContent = state.alerts.filter(a => !a.read).length;
   $('#today').textContent = new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
   document.querySelectorAll('[data-page]').forEach(el => el.classList.toggle('active', el.dataset.page === page));
   $('#main').innerHTML = ({ help: helpPage, models: () => aiModelsPage(state, { downloadModel: downloadModelChoice || state.ai.profiles.ollama.model, models: installedModels, loaded: installedModelsLoaded }), tailor: () => tailoringPage(state, { master: texMaster, selectedJobId: tailorJobId, result: tailorResult }), 'daily-report': () => dailyOpportunities(state, dailyFilters), board: pipeline, pipeline, alerts, reminders, contacts, studio, settings, codex, search: searchPage, automation: automationPage })[page]();
   $('#main').insertAdjacentHTML('afterbegin', '<div id="workflow-status" role="status" aria-live="polite"></div>');
   if (page === 'pipeline' || page === 'board' || page === 'daily-report') {
-    $('.page-heading').insertAdjacentHTML('afterend', `<section class="panel" id="availability-review">${availabilityReview(state.jobs, state.availabilityCheck)}</section>`);
+    ($('.student-guide') || $('.page-heading')).insertAdjacentHTML('afterend', `<section class="panel" id="availability-review">${availabilityReview(state.jobs, state.availabilityCheck)}</section>`);
   }
   updateOfferSelection();
   updateWorkflowStatus();
@@ -185,16 +230,21 @@ function render() {
 function pipeline() {
   const last = state.scans?.[0];
   const failed = (last?.sourceResults || []).filter(s => ['failed', 'partial', 'skipped'].includes(s.status));
-  return heading('YOUR JOB SEARCH', 'Offers', 'Review new postings, find a recruiting contact, and prepare a CV and email when you choose.', '<div class="actions heading-actions">' + searchButtons(codexBusy()) + btn('＋ Add opportunity', 'add-job') + '</div>')
+  return heading(state.student ? 'STUDENT EDITION · MOROCCO' : 'YOUR JOB SEARCH', 'Offers', state.student ? 'Find final-year internships, review contacts and prepare your application.' : 'Review new postings, find a recruiting contact, and prepare a CV and email when you choose.', '<div class="actions heading-actions">' + searchButtons(codexBusy()) + btn('＋ Add opportunity', 'add-job') + '</div>')
+    + studentGuide()
     + (last ? '<div class="panel" role="status"><strong>' + (last.newJobIds?.length || 0) + ' new in last search</strong>' + (last.status === 'running' ? ' · Search in progress' : '') + failed.map(s => ' · ' + (s.jobSite === 'indeed' ? 'Indeed' : 'LinkedIn') + ' incomplete ' + btn('Retry ' + (s.jobSite === 'indeed' ? 'Indeed' : 'LinkedIn'), 'retry-source', '', 'data-site="' + esc(s.jobSite) + '" data-run="' + esc(last.id) + '"' + (codexBusy() ? ' disabled' : ''))).join('') + '</div>' : '')
     + indeedSearchReview(state.scans?.find(run => run.sourceResults?.some(source => source.jobSite === 'indeed' && Number.isFinite(source.checked))))
+    + '<div id="student-filters">' + studentFilters() + '</div>'
     + `<div class="tabs offer-source-filter" role="group" aria-label="Filter offers by source"><span>Source</span>${[['all', 'All sources'], ['linkedin', 'LinkedIn'], ['indeed', 'Indeed']].map(([value, label]) => btn(label, 'offer-source', jobSource === value ? 'selected' : '', `data-source="${value}" aria-pressed="${jobSource === value}"`)).join('')}</div>`
     + `<div class="toolbar application-toolbar"><div class="tabs">${btn('New in last search', 'last-search-filter', lastSearchOnly ? 'selected' : '', 'aria-pressed="' + lastSearchOnly + '"')}</div><div class="tools"><input class="search" id="search" aria-label="Search opportunities" placeholder="Search opportunities…" value="${esc(query)}"><label>Publication<select id="job-posted" aria-label="Filter applications by publication date">${[['all', 'All saved'], ['1', 'Last 24 hours'], ['7', 'Last 7 days'], ['14', 'Last 14 days'], ['30', 'Last 30 days'], ['unknown', 'Date unconfirmed']].map(([value, label]) => `<option value="${value}" ${jobPosted === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label><label>Sort<select id="job-sort" aria-label="Sort applications">${[['newest', 'Latest posted'], ['detected', 'Recently detected']].map(([value, label]) => `<option value="${value}" ${jobOrder === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label><label>Stage<select id="stage-filter" aria-label="Filter by stage">${options(['All stages', ...stages, 'Expired'], filter)}</select></label></div></div>`
     + `<div id="jobs-area">${jobArea()}</div><p class="section-note">Latest posted uses source dates; relative dates are approximate and unknown dates appear last. Open an opportunity for details or choose Tailor CV & email.</p>`;
 }
-function jobArea() {
+function visibleOffers(useKind = true) {
   const lastIds = new Set(state.scans?.[0]?.newJobIds || []);
-  const jobs = orderJobs(state.jobs.filter(j => matchesOfferSource(j, jobSource) && (!lastSearchOnly || lastIds.has(j.id)) && matchesPublication(j, jobPosted) && `${j.title} ${j.company} ${j.location}`.toLowerCase().includes(query.toLowerCase()) && (filter === 'All stages' || (filter === 'Expired' ? !!j.expiredAt : j.stage === filter && !(filter === 'Saved' && j.expiredAt)))), jobOrder);
+  return orderJobs(state.jobs.filter(j => (!useKind || !state.student || state.settings.searchLevel !== 'Internship' || internshipFilter === 'all' || j.internshipKind === internshipFilter) && matchesOfferSource(j, jobSource) && (!lastSearchOnly || lastIds.has(j.id)) && matchesPublication(j, jobPosted) && `${j.title} ${j.company} ${j.location}`.toLowerCase().includes(query.toLowerCase()) && (filter === 'All stages' || (filter === 'Expired' ? !!j.expiredAt : j.stage === filter && !(filter === 'Saved' && j.expiredAt)))), jobOrder);
+}
+function jobArea() {
+  const jobs = visibleOffers();
   for (const [id, expected] of selectedOffers) {
     const job = jobs.find(j => j.id === id);
     if (!job || job.expiredAt || job.stage === 'Closed' || (job.url || '') !== expected.expectedUrl || job.stage !== expected.expectedStage) selectedOffers.delete(id);
@@ -217,7 +267,9 @@ function updateOfferSelection() {
     for (const control of bar.querySelectorAll('button')) control.disabled = closingSelected;
   }
 }
-function renderJobArea() { $('#jobs-area').innerHTML = jobArea(); updateOfferSelection(); }
+function renderJobArea() {
+  if ($('#student-filters')) $('#student-filters').innerHTML = studentFilters();
+ $('#jobs-area').innerHTML = jobArea(); updateOfferSelection(); }
 function selectOffer(id, checked) {
   const job = state.jobs.find(j => j.id === id);
   if (checked && job && !job.expiredAt && job.stage !== 'Closed') selectedOffers.set(id, { id, expectedUrl: job.url || '', expectedStage: job.stage });
@@ -317,6 +369,18 @@ document.addEventListener('click', async e => {
       $(`[name="key-${el.dataset.provider}"]`).focus(); return toast('Enter your own API key, then Save AI settings and test. Free services have quotas.');
     }
     if (action === 'setup-local-search') { el.disabled = true; await api('ai/search/local/setup', 'POST', {}); await refresh(); return toast('Local search setup started. Start Docker Desktop if setup requests it.'); }
+    if (action === 'student-ai' && state.student) {
+      el.disabled = true;
+      try {
+        await api('ai/local/setup', 'POST', { model: 'qwen3:4b', studentSetup: true, expectedRevision: state.ai.revision });
+        await refresh();
+      } finally { el.disabled = codexBusy(); }
+      return;
+    }
+    if (action === 'internship-filter' && ['pfe', 'other', 'all'].includes(el.dataset.kind)) {
+      internshipFilter = el.dataset.kind;
+      return render();
+    }
     if (action === 'setup-local-model') { el.disabled = true; await api('ai/local/setup', 'POST', {}); await refresh(); return toast('Local setup started. Progress appears in AI models.'); }
     if (action === 'local-models-refresh') { el.disabled = true; try { await loadInstalledModels(); return toast('Installed models refreshed.'); } finally { el.disabled = codexBusy(); } }
     if (action === 'use-installed-model') {
@@ -422,7 +486,7 @@ document.addEventListener('click', async e => {
     }
     if (action === 'toggle-reminder') { await api(`reminders/${id}`, 'PATCH', { done: !state.reminders.find(r => r.id === id).done }); return refresh(); }
     if (action === 'read-alert') { await api(`alerts/${id}`, 'PATCH', { read: true }); return refresh(); }
-    if (action === 'copy-token') { await navigator.clipboard.writeText(state.settings.token); return toast('Pairing token copied.'); }
+    if (action === 'copy-token') { await navigator.clipboard.writeText(state.settings.token); return toast(state.student ? 'Jeton copié. Gardez-le privé.' : 'Pairing token copied.'); }
     if (action === 'copy-draft') { await navigator.clipboard.writeText($('#draft-text').value); return toast('Draft copied.'); }
     if (action === 'check-mail') { el.disabled = true; el.textContent = 'Checking…'; const r = await api('check-mail', 'POST', {}); await refresh(); return toast(r.busy ? 'A mailbox check is already running.' : `${r.imported} new opportunities imported.`); }
     if (action === 'notifications') { if (!('Notification' in window)) throw new Error('This browser does not support notifications.'); const result = await Notification.requestPermission(); toast(result === 'granted' ? 'Notifications enabled while JobOS is open.' : 'Notifications are not enabled. Check your browser settings.'); return; }

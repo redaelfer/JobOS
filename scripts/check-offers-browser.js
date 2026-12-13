@@ -150,6 +150,10 @@ try {
   await writeFile(resolve('test-results/indeed-unreadable-review.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
   assert.deepEqual(store.list('jobs'),jobsBefore);
   console.log('PASS: Final Indeed review shows checked/matched/rejected counts, 100-match stop and unreadable posting/search links without changing offers.');
+  if (process.argv.includes('--student')) {
+    const { checkStudentUI } = await import('./check-student-ui.js');
+    await checkStudentUI({ call, js, wait, click, dir });
+  }
 } finally {
   ws?.close();edge.kill();server.closeAllConnections();await new Promise(done=>server.close(done));store.db.close();
   if (dirname(resolve(dir)) === resolve(tmpdir())) await rm(dir,{recursive:true,force:true,maxRetries:8,retryDelay:200});

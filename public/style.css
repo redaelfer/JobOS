@@ -37,3 +37,14 @@ dialog{border:1px solid #dce3d5;border-radius:12px;width:min(670px,95vw);padding
 .bulk-offer-actions{position:sticky;top:8px;z-index:2;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;margin-bottom:12px;background:#edf4e9;border:1px solid var(--line);border-radius:9px;box-shadow:0 3px 12px #17352612}.bulk-offer-actions[hidden]{display:none}.bulk-offer-actions>span{margin-right:auto;font-weight:600}.list-table .selection-cell{position:sticky;right:0;z-index:1;background:#fff;text-align:center;width:78px;min-width:78px;box-shadow:-1px 0 var(--line)}.selection-cell label{align-items:center;font-size:.875rem}.selection-cell input{width:22px;height:22px;padding:0;margin:0;accent-color:var(--green);cursor:pointer}.list-table tr.selected-offer td{background:#f0f6ed}
 
 .offer-source-filter{align-items:center;gap:6px;margin:18px 0 8px;flex-wrap:wrap}.offer-source-filter>span{margin-right:8px;color:var(--muted);font-size:.9375rem}
+.student-guide{border-left:4px solid var(--green);line-height:1.55}
+.student-guide summary{cursor:pointer;font-size:1.12rem;font-weight:700}
+.student-guide summary span{font-weight:500;font-size:.86rem;color:var(--green);margin-left:.7rem}
+.student-guide p,.student-guide small{font-size:.94rem;overflow-wrap:anywhere}
+.student-guide small{display:block;margin-top:.6rem;color:var(--green)}
+.student-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:1rem}
+.student-steps section{background:#f5f8f3;padding:1.1rem;border-radius:10px;min-width:0}
+.student-steps h3{font-size:1.04rem;color:#205a42;margin:0}
+.student-steps .text-link{display:block;margin-top:.8rem}
+.student-steps .btn{max-width:100%;white-space:normal}
+.student-filters+.offer-source-filter{margin-top:5px}

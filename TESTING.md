@@ -1,5 +1,13 @@
 # Verification
 
+## Student Edition 1.0.0 · 13 December 2026
+
+- `npm test` passed all 347 tests with zero failures or skips. `npm run check` passed. Both sources use fixtures for PFE, internship and employment classification, including contract labels above the duties section, location checks and unrelated fields.
+- `node scripts/check-offers-browser.js --student --page` passed in a disposable Chrome profile. Checked the guided setup, source-specific actions, PFE/other/all internship counts, no automatic search, model setup, existing offer actions and download page. Reviewed the desktop and 390px screenshots. The downloadable page uses fictional examples.
+- The guided setup passed a real JSON probe against a local, already installed Qwen3 4B model. Interrupted installation, retry and delayed employer research used isolated fixtures. A fresh multi-GB runtime/model download and real candidate documents were outside this check.
+- The first package test exceeded its short startup wait. Increased the test timeout and added diagnostics. The Windows launcher then passed a fresh-profile startup, second launch and update in a different directory. The test uses a temporary Windows profile directory and port, only System32 on PATH, and `--no-browser`. It checks ZIP integrity, private-file exclusions, bundled Node, static assets and persistence of synthetic settings, token, offer and CV. This is a local Windows smoke test on the build machine.
+- No live vacancy search, personal Chrome session, external application or email was used. The external sites can rate-limit, challenge or change their pages. The app needs the user's own Chrome extension pairing for browser-assisted Indeed.
+
 ## Pre-push verification (9 December 2026)
 
 - Re-ran the complete isolated suite: **343 passed, zero failed/skipped**. `npm run check` passed. The first sandboxed attempt could not connect to temporary localhost servers (EACCES); the complete rerun with local access passed.

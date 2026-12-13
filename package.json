@@ -3,8 +3,9 @@
   "version": "0.1.0",
   "description": "Local job search workspace",
   "scripts": {
-    "start": "node --env-file-if-exists=.env server.js",
-    "dev": "node --watch --env-file-if-exists=.env server.js",
+    "start": "node scripts/start-student.js",
+    "dev": "node --watch scripts/start-student.js",
+    "build:student": "node scripts/build-student.js",
     "doctor": "node scripts/doctor.js",
     "model:download": "node scripts/download-model.js",
     "gateway:setup": "node --env-file-if-exists=.env scripts/setup-gateway.js",

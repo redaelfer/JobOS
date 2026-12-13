@@ -1,5 +1,7 @@
 # Run and maintain JobOS without a coding assistant
 
+**Student Edition** · Follow the [French setup guide](https://redaelfer.github.io/JobOS/) or open `LISEZ-MOI.txt`. The student data directory is `%LOCALAPPDATA%\JobOS-Student`. The graduate defaults and source checkout paths below apply to the original edition.
+
 JobOS is a normal local application. You do not need this chat, Codex CLI, a coding assistant subscription or a hosted generation API to run it with downloaded Ollama models. Keep this guide with the project; **Help & local setup** inside the app also contains the essential steps.
 
 ## Install on another computer (Windows)

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Cherchez un stage PFE au Maroc en réseaux, cybersécurité, systèmes, cloud, DevOps ou télécoms. JobOS Étudiant fonctionne sur votre PC Windows.">
+<title>JobOS Étudiant — Stages PFE au Maroc</title>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header><div class="wrap bar">
+<a href="./" class="brand"><span>j<span>.</span></span>JobOS <em>Étudiant</em></a>
+<nav aria-label="Rubriques"><a href="#installation">Installation</a><a href="#aide">Aide</a><a href="https://github.com/redaelfer/JobOS/tree/codex/network-student">GitHub ↗</a></nav>
+</div></header>
+<main>
+<section class="hero wrap">
+<div class="intro">
+<div class="eyebrow"><i></i> Édition étudiante &nbsp; / &nbsp; Maroc</div>
+<h1>Trouvez votre<br>stage <em>PFE.</em></h1>
+<p>Repérez les offres sur LinkedIn et Indeed, retrouvez les contacts RH et préparez votre CV pour chaque candidature.</p>
+<a class="download" id="download" href="https://github.com/redaelfer/JobOS/releases/download/student-v1.0.0/JobOS-Student-Windows-x64.zip"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2v13m-6-6 6 6 6-6M3 15v5h18v-5"/></svg>Télécharger pour Windows</a>
+<p class="caption">Gratuit · Windows x64 · ZIP d’environ 70 Mo<br>Version 1.0.0 &nbsp;·&nbsp; <a href="https://github.com/redaelfer/JobOS/releases/download/student-v1.0.0/JobOS-Student-Windows-x64.zip.sha256">Empreinte SHA-256</a></p>
+</div>
+<figure class="showcase">
+<div class="window"><div class="strip"><span aria-hidden="true">● ● ●</span> JobOS &nbsp; / &nbsp; Offers</div>
+<a href="offres.png" aria-label="Agrandir la liste des stages de démonstration"><img src="offres.png" alt="Exemple de trois PFE enregistrés à Tanger, Casablanca et Rabat avec les technologies demandées et les contacts."></a></div>
+<figcaption>Offres fictives de démonstration · Cliquez pour agrandir</figcaption>
+</figure>
+</section>
+<div class="fields"><div class="wrap"><span>Réseaux</span><span>Systèmes</span><span>Télécoms</span><span>Cybersécurité</span><span>Cloud</span><span>DevOps</span></div></div>
+<section class="wrap block" id="installation">
+<div class="eyebrow">Première utilisation</div>
+<h2>Du téléchargement à la première recherche</h2>
+<ol>
+<li><h3>Extrayez le ZIP</h3><p>Dans l’Explorateur Windows, faites un clic droit sur le fichier téléchargé, puis choisissez <b>Extraire tout</b>. Node.js et les dépendances sont inclus.</p></li>
+<li><h3>Ouvrez JobOS</h3><p>Double-cliquez sur <code>DEMARRER-JOBOS.cmd</code>. Gardez la fenêtre ouverte. Si nécessaire, ouvrez <code>http://127.0.0.1:4317/</code> dans Chrome.</p></li>
+<li><h3>Cherchez un stage</h3><p>Cliquez sur <b>Search LinkedIn</b>. Consultez <b>PFE</b>, puis <b>Other internships</b>. Pour Indeed, installez d’abord l’extension décrite ci-dessous.</p></li>
+</ol>
+</section>
+<section class="wrap ai">
+<div><div class="eyebrow">En option · IA locale</div><h2>Une candidature adaptée à l’offre</h2>
+<p>Dans <b>Bien démarrer</b>, cliquez sur <b>Installer l’IA locale</b>. JobOS vérifie Ollama et Qwen3 4B, puis lance les recherches de contacts en attente.</p>
+<p>Importez votre propre <code>main.tex</code>. Sélectionnez <b>Tailor CV &amp; email</b> sur une offre pour préparer votre CV et un brouillon d’e-mail. Relisez chaque document et vérifiez le destinataire avant d’envoyer votre candidature.</p></div>
+<img src="modele.png" alt="Le bouton Installer l’IA locale dans le guide de démarrage.">
+</section>
+<section class="wrap block" id="aide">
+<div class="eyebrow">Questions pratiques</div><h2>Besoin d’aide ?</h2>
+<details><summary>Comment activer Indeed et la capture d’offres ?</summary>
+<p>Dans Chrome, ouvrez <code>chrome://extensions</code>. Activez le mode développeur, cliquez sur <b>Charger l’extension non empaquetée</b> et choisissez le dossier <code>extension</code> du ZIP extrait. Dans JobOS, cliquez sur <b>Copier mon jeton</b>. Dans l’extension, ouvrez <b>Connection settings</b>, gardez l’adresse locale, collez le jeton, puis enregistrez. Actualisez JobOS et cliquez sur <b>Search Indeed</b>. Gardez les deux onglets ouverts et effectuez vous-même les vérifications éventuelles.</p></details>
+<details><summary>Quel ordinateur faut-il ?</summary><p>Utilisez un PC Windows 10 ou 11 x64 avec Internet et Chrome pour l’extension. L’IA locale est facultative. Prévoyez plusieurs Go d’espace supplémentaire pour le moteur et le modèle. Les performances dépendent de votre mémoire et de votre processeur. Aucun abonnement ni clé API ne sont nécessaires avec la configuration par défaut.</p></details>
+<details><summary>Pourquoi certaines offres manquent-elles ?</summary><p>JobOS cherche d’abord les 30 derniers jours. Les annonces plus anciennes ou sans date restent à vérifier. Chaque recherche Indeed s’arrête à 100 offres correspondantes. Si LinkedIn ou Indeed limite l’accès, attendez avant de réessayer. Vous pouvez aussi ajouter l’offre manuellement. Vérifiez toujours le contrat et la disponibilité sur le site d’origine.</p></details>
+<details><summary>Que faire si le lancement ou l’installation de l’IA échoue ?</summary><p>Vérifiez que le ZIP est entièrement extrait, puis fermez toute autre instance de JobOS qui utilise le port 4317. Pour l’IA, vérifiez l’espace disque, la mémoire et Internet, puis réessayez. Vous pouvez également <a href="https://ollama.com/download/windows">installer Ollama</a>. Pour compiler le CV en PDF, installez <a href="https://miktex.org/download">MiKTeX</a> et les paquets utilisés par votre modèle.</p></details>
+<details><summary>Où sont mes données et comment mettre à jour JobOS ?</summary><p>Vos données sont dans <code>%LOCALAPPDATA%\JobOS-Student</code>. Fermez JobOS avec Ctrl+C, sauvegardez ce dossier, puis extrayez la nouvelle version dans un autre dossier. Si le chemin change, réinstallez l’extension. Les recherches utilisent Internet. Avec l’IA locale, le CV reste sur votre PC. Le choix d’un fournisseur en ligne modifie le traitement de vos données.</p></details>
+</section>
+</main>
+<footer><div class="wrap bar"><strong>JobOS Étudiant</strong><a href="https://github.com/redaelfer/JobOS/releases/tag/student-v1.0.0">Version 1.0.0 sur GitHub ↗</a></div></footer>
+</body></html>

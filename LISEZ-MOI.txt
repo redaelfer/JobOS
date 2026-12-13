@@ -1,0 +1,43 @@
+JobOS Étudiant | Stages PFE au Maroc | Windows 64 bits (x64)
+
+1. Extrayez tout le ZIP dans un dossier court, par exemple C:\JobOS.
+2. Double-cliquez sur DEMARRER-JOBOS.cmd. Gardez la fenêtre ouverte.
+3. Dans Chrome, ouvrez http://127.0.0.1:4317/ si nécessaire.
+   Aucun compte JobOS, abonnement, Git ou npm requis.
+
+OFFRES
+Cliquez sur Search LinkedIn ou Search Indeed. Chaque bouton lance une
+recherche séparée. PFE affiche les offres de fin d’études. Other internships
+regroupe les autres stages. All internships affiche tout, y compris les
+ajouts manuels non classés. Vérifiez le type de stage et les dates à la source.
+Les sites peuvent limiter l’accès. En cas de blocage, attendez avant de
+réessayer ou enregistrez manuellement une offre lisible.
+
+EXTENSION CHROME
+Pour Indeed, la capture et la vérification des offres, ouvrez chrome://extensions,
+activez le mode développeur, cliquez sur Charger l’extension non empaquetée,
+puis choisissez le sous-dossier extension. Dans JobOS, copiez le jeton local
+depuis le guide. Dans l’extension, ouvrez Connection settings, gardez
+http://127.0.0.1:4317, collez le jeton puis enregistrez. Actualisez JobOS.
+Gardez le contrôleur Indeed et son onglet ouverts. Effectuez vous-même toute
+vérification demandée. Ne communiquez jamais votre jeton.
+
+IA ET CV
+La recherche fonctionne sans modèle. Choisissez Installer l’IA locale pour
+télécharger Ollama et Qwen3 4B (plusieurs Go). La vitesse dépend de votre
+ordinateur. Si le téléchargement échoue, vérifiez Internet, la mémoire et le
+disque, puis réessayez. Alternative : https://ollama.com/download/windows
+Importez votre propre main.tex dans Master main.tex & drafts. Pour produire
+les PDF, installez MiKTeX et les paquets de votre modèle si nécessaire :
+https://miktex.org/download . Les fichiers .tex et e-mails restent utilisables
+sans compilation. Vérifiez les faits, les destinataires et le PDF avant envoi.
+
+DONNÉES ET MISES À JOUR
+Vos offres, jeton, CV, brouillons et le moteur portable sont conservés dans
+%LOCALAPPDATA%\JobOS-Student. Une installation Ollama déjà active utilise
+son propre stockage. Ne partagez pas ce dossier. Fermez JobOS avec Ctrl+C
+avant de sauvegarder ce dossier ou de changer de version. Extrayez la nouvelle
+version séparément. Si l’extension a changé de chemin, rechargez-la depuis
+le nouveau dossier et associez-la à nouveau. Si le port 4317 est occupé,
+fermez l’autre instance de JobOS avant de relancer l’édition étudiante.
+Téléchargement et aide : https://redaelfer.github.io/JobOS/
