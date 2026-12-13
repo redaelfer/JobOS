@@ -2,6 +2,9 @@
 
 ## Student Edition 1.0.0 · 13 December 2026
 
+- Verified the [published page](https://redaelfer.github.io/JobOS/) with `node scripts/check-offers-browser.js --student --page --published`. Chrome loaded both images, the correct download link, and the expandable FAQ. Reviewed desktop and mobile screenshots.
+- Downloaded both public [release files](https://github.com/redaelfer/JobOS/releases/tag/student-v1.0.0) without credentials. The 70,457,172-byte ZIP matched the local build, the checksum file and the GitHub digest. SHA-256 `502bb7199ad48533b30e9ccda58d0436926c4f592285477a89bfd495f72dcfea`. The tag points to `f96667e`. Repeated the complete package test with `node scripts/check-student-zip.js test-results/student-public/JobOS-Student-Windows-x64.zip`. All checks passed.
+
 - `npm test` passed all 347 tests with zero failures or skips. `npm run check` passed. Both sources use fixtures for PFE, internship and employment classification, including contract labels above the duties section, location checks and unrelated fields.
 - `node scripts/check-offers-browser.js --student --page` passed in a disposable Chrome profile. Checked the guided setup, source-specific actions, PFE/other/all internship counts, no automatic search, model setup, existing offer actions and download page. Reviewed the desktop and 390px screenshots. The downloadable page uses fictional examples.
 - The guided setup passed a real JSON probe against a local, already installed Qwen3 4B model. Interrupted installation, retry and delayed employer research used isolated fixtures. A fresh multi-GB runtime/model download and real candidate documents were outside this check.
