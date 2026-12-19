@@ -177,6 +177,61 @@ test('unreadable details and listing pages are retained for review and advance a
   assert.doesNotMatch(JSON.stringify(report),/PRIVATE_TEXT/);
   manager.restart(); assert.deepEqual(store.get('scans','run').sourceResults.at(-1).unreadablePages,report.unreadablePages);
 });
+test('automatic controller recovery is single-use, timed and cancellable, with no new search', t => {
+  const {store, manager, clock} = fixture(t);
+  const automatic = () => manager.launch('run', {automatic:true});
+  assert.throws(automatic,/not due/);
+  let {ticket} = manager.launch('run');
+  const first = manager.step(ticket,{action:'next'}).task;
+  manager.step(ticket,{action:'disconnected'});
+  assert.equal(store.get('scans','run').status,'paused');
+  clock(9999);
+  assert.throws(automatic,/not due/);
+  clock(1);
+  const replacement = automatic();
+  assert.throws(automatic,/already running/);
+  assert.throws(()=>manager.step(ticket,{action:'next'}),/expired/);
+  ticket = replacement.ticket;
+  assert.equal(manager.step(ticket,{action:'next'}).task.id,first.id);
+  manager.step(ticket,{action:'disconnected'});
+  manager.cancelRetry('run');
+  clock(11000);
+  assert.throws(automatic,/not due/);
+  assert.equal(store.get('scans','run').browserRetryAt,0);
+  assert.equal(store.list('scans').length,1);
+});
+
+test('failed starts retry after ten seconds, including lost controller launch replies, but never repeat after stop or pairing errors', t => {
+  const {manager,clock} = fixture(t);
+  const automatic = () => manager.launch('run',{automatic:true});
+  const initial = manager.launch('run',{initial:true});
+  manager.step(initial.ticket,{action:'launch-failed',reason:'worker'});
+  clock(9999); assert.throws(automatic,/not due/);
+  clock(1); automatic();
+  clock(10000); const retry=automatic();
+  manager.step(retry.ticket,{action:'launch-failed',reason:'pairing'});
+  clock(11000);assert.throws(automatic,/not due/);
+  const issued = manager.launch('run');
+  manager.step(issued.ticket,{action:'disconnected'});
+  manager.stop('run');
+  clock(11000);assert.throws(automatic,/No pending/);
+});
+
+test('automatic timers cannot override pauses, verification or rate limits even after a controller closes or JobOS restarts', t => {
+  const {manager,clock,store}=fixture(t);
+  const automatic = () => manager.launch('run',{automatic:true});
+  for (const attention of ['manual','verification','sign_in','wrong_page','rate_limit']) {
+    const {ticket}=manager.launch('run');
+    const {task}=manager.step(ticket,{action:'next'});
+    manager.step(ticket,attention==='manual'?{action:'pause',reason:'manual'}:{action:'result',taskId:task.id,attention});
+    manager.step(ticket,{action:'disconnected'});
+    manager.restart();
+    clock(120000);
+    assert.throws(automatic,/not due/);
+    assert.equal(store.get('scans','run').browserRetryAt,0);
+  }
+});
+
 test('challenge/restart/lease preserve cursor, reject old tickets and release workflow while paused', t => {
   const { store, manager, clock, busy } = fixture(t);
   const { ticket } = manager.launch('run'); const first = manager.step(ticket, { action: 'next' });

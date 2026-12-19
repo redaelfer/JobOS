@@ -18,24 +18,30 @@ let texMaster = null, texLoading = false, texDirty = false, tailorJobId = '', ta
 let installedModels = [], installedModelsLoaded = false, downloadModelChoice = '';
 let connectionLost = false, lastStatusCheck = null, polling = false, offersDirty = false, searchSubmitting = false, submittingSite = '';
 const codexBusy = () => searchSubmitting || ['scans', 'searches', 'rankings', 'tailorings', 'modelDownloads'].some(kind => state?.[kind]?.some(r => r.status === 'running'));
-const pendingIndeed = () => state?.scans?.find(r => r.browserIndeed && ['running', 'waiting_browser', 'paused'].includes(r.status));
-const indeedLaunched = new Set();
+const browserRun = r => r?.browserIndeed || r?.browserLinkedIn;
+const browserSite = r => r?.browserLinkedIn ? 'linkedin' : 'indeed';
+const browserLabel = r => r?.browserLinkedIn ? 'LinkedIn' : 'Indeed';
+const extensionReady = site => document.documentElement.dataset[site === 'linkedin' ? 'jobosLinkedinSearch' : 'jobosIndeedSearch'] === '1';
+const extensionVersion = () => document.documentElement.dataset.jobosVersion?.match(/^\d+(?:\.\d+){1,3}$/)?.[0];
+const pendingBrowser = () => state?.scans?.find(r => browserRun(r) && ['running', 'waiting_browser', 'paused'].includes(r.status));
+const browserLaunched = new Set();
+let retryTimer, retryKey = '', retryBusy = false;
 function updateSearchControls() {
-  const pending = pendingIndeed(), paused = pending && pending.status !== 'running', busy = codexBusy();
-  const activeSite = submittingSite || (pending?.status === 'running' ? 'indeed' : state?.scans?.find(run => run.status === 'running')?.jobSite);
+  const pending = pendingBrowser(), paused = pending && pending.status !== 'running', busy = codexBusy();
+  const activeSite = submittingSite || (pending?.status === 'running' ? browserSite(pending) : state?.scans?.find(run => run.status === 'running')?.jobSite);
   for (const button of document.querySelectorAll('[data-search-site]')) {
     const site = button.dataset.searchSite, label = site === 'linkedin' ? 'LinkedIn' : 'Indeed';
     const searching = busy && (activeSite === site || activeSite === 'all');
     button.disabled = connectionLost || busy;
     button.setAttribute('aria-busy', String(searching && !connectionLost));
-    button.textContent = connectionLost ? `Reconnect · ${label}` : searching ? `Searching ${label}${site === 'indeed' && pending?.status === 'running' ? ' in Chrome' : ''}…` : `Search ${label}`;
-    button.title = paused ? `Ends the paused Indeed step and starts a new ${label} search. All saved offers and contacts are kept.` : connectionLost ? 'Waiting for the local JobOS server.' : `Search only ${label} postings using your saved preferences. Employer/contact research is kept.`;
+    button.textContent = connectionLost ? `Reconnect · ${label}` : searching ? `Searching ${label}${site === browserSite(pending) && pending?.status === 'running' ? ' in Chrome' : ''}…` : `Search ${label}`;
+    button.title = paused ? `Ends the paused ${browserLabel(pending)} step and starts a new ${label} search. All saved offers and contacts are kept.` : connectionLost ? 'Waiting for the local JobOS server.' : `Search only ${label} postings using your saved preferences. Employer/contact research is kept.`;
   }
 }
 async function startSearchNow(site, preferences) {
   if (!['linkedin', 'indeed'].includes(site)) throw new Error('Choose Search LinkedIn or Search Indeed.');
   if (codexBusy() || connectionLost) throw new Error('Wait for the current workflow or reconnect before searching.');
-  const previous = pendingIndeed();
+  const previous = pendingBrowser();
   searchSubmitting = true; submittingSite = site; updateSearchControls();
   try {
     if (preferences) await api('settings', 'PUT', preferences);
@@ -45,29 +51,91 @@ async function startSearchNow(site, preferences) {
     toast(`Search started now. ${site === 'linkedin' ? 'LinkedIn' : 'Indeed'} uses your saved preferences; employer/contact research is kept.`);
   } finally { searchSubmitting = false; submittingSite = ''; updateWorkflowStatus(); }
 }
-function indeedPanel() {
-  const run = pendingIndeed(), installed = document.documentElement.dataset.jobosIndeedSearch === '1';
+function browserPanel() {
+  const run = pendingBrowser();
   if (!run) return '';
-  return '<section class="panel indeed-browser-status" role="status"><h2>Indeed in your browser</h2><p>' + esc(run.phase) + '</p>' + (run.status !== 'running' ? '<p>This search is paused, not loading. Choose <strong>Search LinkedIn</strong> or <strong>Search Indeed</strong> to end this paused step and start a new search on that site. Your saved offers and contacts are kept. Or resume this Indeed step below.</p>' : '') + '<p class="help">' + (installed ? 'Keep Chrome and the Indeed search controller open. If Indeed requests verification, complete it yourself in its tab and resume there.' : 'Open JobOS in Chrome. Reload the JobOS extension (version 0.4+) at chrome://extensions, then refresh JobOS. First install: Load unpacked → select the extension folder inside JOB.') + '</p><div class="actions">' + (run.status !== 'running' ? btn(installed ? 'Open / resume Indeed' : 'Check extension & resume', 'indeed-resume', '', 'data-id="' + esc(run.id) + '"') : '') + btn('Stop Indeed · keep saved offers', 'indeed-stop', '', 'data-id="' + esc(run.id) + '"') + '</div></section>';
+  const site = browserSite(run), label = browserLabel(run), installed = extensionReady(site);
+  const id = 'data-id="' + esc(run.id) + '"';
+  const version = run.browserLinkedIn ? '0.5.0' : '0.4';
+  const paused = run.status !== 'running';
+  const recovering = paused && run.browserRetryAt && installed;
+  const setup = 'Open JobOS in Chrome. Reload the JobOS extension (version ' + version + ' or later) at chrome://extensions, then refresh JobOS. For a first install, choose Load unpacked and select the extension folder inside JOB.';
+  const help = 'Keep the controller and ' + label + ' tab open in Chrome. If asked, sign in or verify your account in the site tab and resume from the controller.';
+  return '<section class="panel indeed-browser-status" role="status"><h2>' + label + ' in your browser</h2><p>' + esc(run.phase) + '</p>'
+    + (recovering ? '<p>Automatic retry every 10 seconds. <strong id="retry-clock"></strong> Keep JobOS open in Chrome.</p>'
+      : paused ? '<p>You can resume this search below. Starting another search ends this step and keeps all saved offers and contacts.</p>' : '')
+    + '<p class="help">' + (extensionVersion() ? 'Installed JobOS extension ' + extensionVersion() + '. ' : '') + (installed ? help : setup) + '</p><div class="actions">'
+    + (paused ? btn(installed ? 'Open / resume ' + label : 'Check extension & resume', site + '-resume', '', id) : '')
+    + (recovering ? btn('Pause retries', 'cancel-browser-retry', '', id) : '')
+    + btn('Stop ' + label + ' · keep saved offers', site + '-stop', '', id) + '</div></section>';
 }
-async function launchIndeed(id) {
-  if (document.documentElement.dataset.jobosIndeedSearch !== '1') throw new Error('Reload JobOS extension version 0.4+ in Chrome, then refresh this page.');
-  indeedLaunched.add(id);
-  const result = await api('codex/scan/' + id + '/browser', 'POST', {});
-  window.dispatchEvent(new CustomEvent('jobos-start-indeed', { detail: result.ticket }));
+async function launchBrowser(id, action = 'resume') {
+  const run = pendingBrowser();
+  if (!run || run.id !== id) throw new Error('This search is no longer waiting. Refresh the status.');
+  const site = browserSite(run);
+  if (!extensionReady(site)) throw new Error('Reload JobOS extension version 0.5.0 or newer in Chrome, then refresh this page.');
+  browserLaunched.add(id);
+  const result = await api('codex/scan/' + id + '/browser', 'POST', {action});
+  const failure = 'jobos-' + site + '-launch-failed';
+  const failed = async event => {
+    // Only the controller ticket for this launch can release its pending lock.
+    try {
+      const response = await fetch('/api/' + site + '/browser', {
+        method: 'POST', headers: { 'Content-Type':'application/json', 'X-JobOS-Search':result.ticket },
+        body: JSON.stringify({ action:'launch-failed', reason:event.detail === 'pairing' ? 'pairing' : 'worker' })
+      });
+      if (response.ok) await refresh();
+    } catch { toast('Could not reconnect to JobOS. Refresh this page to check the saved search.'); }
+  };
+  window.addEventListener(failure, failed, {once:true});
+  setTimeout(() => window.removeEventListener(failure, failed), 15000);
+  const event = action === 'retry' && document.documentElement.dataset.jobosBackgroundRetry === '1' ? 'jobos-retry-' : 'jobos-start-';
+  window.dispatchEvent(new CustomEvent(event + site, { detail: result.ticket }));
 }
-window.addEventListener('jobos-indeed-launch-failed', () => toast('Could not open the Indeed controller. Check the extension pairing address; the saved search can be resumed.'));
-function autoLaunchIndeed() {
-  const run = pendingIndeed();
-  if (run?.status === 'waiting_browser' && !indeedLaunched.has(run.id) && document.documentElement.dataset.jobosIndeedSearch === '1') launchIndeed(run.id).catch(e => toast(e.message));
+function showRetryClock() {
+  const clock = $('#retry-clock'), run = pendingBrowser();
+  if (!clock || !run?.browserRetryAt) return;
+  const seconds = Math.ceil((run.browserRetryAt - Date.now()) / 1000);
+  clock.textContent = seconds > 0 ? 'Next attempt in ' + seconds + 's.' : 'Reconnecting…';
+}
+setInterval(showRetryClock, 1000);
+function autoLaunchBrowser() {
+  const run = pendingBrowser();
+  const ready = run && extensionReady(browserSite(run)) && !connectionLost;
+  if (ready && run.status === 'waiting_browser' && !browserLaunched.has(run.id)) launchBrowser(run.id, 'initial').catch(e => toast(e.message));
+  const key = ready && run.status === 'paused' && run.browserRetryAt ? run.id + ':' + run.browserRetryAt : '';
+  if (key === retryKey || retryBusy) return;
+  clearTimeout(retryTimer);
+  retryKey = key;
+  if (!key) return;
+  const retry = async () => {
+    const current = pendingBrowser();
+    if (retryKey !== key || current?.status !== 'paused' || current.id !== run.id || current.browserRetryAt !== run.browserRetryAt) return;
+    retryBusy = true;
+    try {
+      if (!codexBusy() && !connectionLost && state.availabilityCheck?.status !== 'running') await launchBrowser(run.id, 'retry');
+    } catch { /* Another window may have resumed it. Reconcile below. */ }
+    finally {
+      retryBusy = false;
+      retryTimer = setTimeout(retry, 10000);
+      await backgroundRefresh(false);
+    }
+  };
+  retryTimer = setTimeout(retry, Math.max(0, run.browserRetryAt - Date.now()));
+}
+function linkedinSettings() {
+  const browser = state.settings.linkedinSearchMode !== 'provider';
+  return `<section class="panel"><h2>LinkedIn search connection</h2><form id="linkedin-settings" class="form-grid"><label class="full">LinkedIn source<select name="linkedinSearchMode"><option value="browser" ${browser ? 'selected' : ''}>Chrome session · JobOS extension (recommended)</option><option value="provider" ${browser ? '' : 'selected'}>Configured search provider · server access</option></select></label><div class="actions full"><button class="btn">Save LinkedIn settings</button><button type="button" class="btn" data-action="linkedin-setup-test">Check LinkedIn browser setup</button></div></form>
+  <p class="help">Search LinkedIn uses your saved preferences and starts only LinkedIn. In Chrome, sign in to LinkedIn, reload JobOS extension 0.5.0 or later and refresh JobOS. Allow LinkedIn access on first use and leave both tabs open. JobOS reads postings without sending your CV or applying. If LinkedIn limits requests, wait before resuming.</p></section>`;
 }
 function indeedSettings() {
   return `<section class="panel"><h2>Indeed search connection</h2><form id="indeed-settings" class="form-grid"><label class="full">Indeed source<select name="indeedSearchMode"><option value="browser" ${state.settings.indeedSearchMode !== 'provider' ? 'selected' : ''}>Chrome session · JobOS extension (recommended)</option><option value="provider" ${state.settings.indeedSearchMode === 'provider' ? 'selected' : ''}>Configured search provider · server access</option></select></label><label class="full">Indeed opportunities<select name="indeedOpportunityScope" aria-describedby="indeed-scope-help"><option value="preferences" ${state.settings.indeedOpportunityScope !== 'morocco-junior-remote' ? 'selected' : ''}>Use general location and experience preferences</option><option value="morocco-junior-remote" ${state.settings.indeedOpportunityScope === 'morocco-junior-remote' ? 'selected' : ''}>Morocco roles + junior remote</option></select></label><p id="indeed-scope-help" class="help full">Morocco roles + junior remote covers your domains in Morocco, including titles without “junior”, and excludes explicit senior or advanced requirements. Remote roles outside Morocco need junior/entry-level evidence; known country restrictions are excluded. Unconfirmed locations and Morocco eligibility stay flagged for review. Existing saved offers are kept.</p><div class="actions full"><button class="btn">Save Indeed settings</button><button type="button" class="btn" data-action="indeed-setup-test">Check Indeed browser setup</button></div></form><p class="help">Search Indeed starts only Indeed and saves up to 100 matching offers. Search LinkedIn is separate. Unreadable pages are skipped and listed afterward for your review. Browser mode needs Chrome and JobOS extension 0.4+. If challenged, complete verification yourself and Resume. Provider mode uses server requests and may receive HTTP 403. The general live-search test does not test Indeed.</p></section>`;
 }
 const aiName = () => state?.ai?.provider === 'codex' ? 'Codex' : state?.ai?.label || 'Codex';
 function searchAttemptNotice(run) {
-  const then = searchRunSource(run), current = state.ai?.provider === 'codex' ? 'codex' : state.ai?.searchProvider;
+  const then = searchRunSource(run), current = run.jobSite === 'linkedin' && state.settings.linkedinSearchMode !== 'provider' ? 'linkedin-browser' : state.ai?.provider === 'codex' ? 'codex' : state.ai?.searchProvider;
   const when = Date.parse(run.createdAt) ? new Date(run.createdAt).toLocaleString() : 'Date not recorded';
+  if (/Public LinkedIn[^\n]*HTTP 429/i.test(run.error || '')) return `<div class="help search-attempt-notice">Saved search attempt: ${esc(when)} · Current search: ${esc(searchSourceLabel(current))}</div>`;
   return `<div class="help search-attempt-notice"><p>Saved search attempt: ${esc(when)}. Search used: <strong>${esc(searchSourceLabel(then))}</strong>. Current search: <strong>${esc(searchSourceLabel(current))}</strong>.</p><p>${then && then !== current ? 'Your search settings have changed since this attempt. ' : ''}This is a saved report, not a new test of your current setup. Open <a href="#models">AI models</a>, test the current model/search, then choose Search LinkedIn or Search Indeed when ready. <a href="#help">Setup help</a>.</p></div>`;
 }
 async function loadInstalledModels() {
@@ -79,13 +147,13 @@ async function loadInstalledModels() {
 function updateWorkflowStatus() {
   const target = $('#workflow-status'); if (!target || !state) return;
   const tasks = ['scans', 'searches', 'rankings', 'tailorings', 'modelDownloads'].flatMap(kind => (state[kind] || []).map(run => ({ kind, run })));
-  autoLaunchIndeed();
-  const active = tasks.find(task => task.run.status === 'running') || tasks.find(task => ['waiting_browser', 'paused'].includes(task.run.status) && task.run.browserIndeed);
+  autoLaunchBrowser();
+  const active = tasks.find(task => task.run.status === 'running') || tasks.find(task => ['waiting_browser', 'paused'].includes(task.run.status) && browserRun(task.run));
   const latest = active || tasks.sort((a, b) => (Date.parse(b.run.createdAt) || 0) - (Date.parse(a.run.createdAt) || 0))[0];
   const names = { scans: latest?.run.jobSite === 'all' ? 'LinkedIn + Indeed search' : latest?.run.jobSite === 'indeed' ? 'Indeed search' : latest?.run.jobSite === 'linkedin' ? 'LinkedIn search' : 'Search', searches: 'Job search', rankings: 'CV comparison', tailorings: latest?.run.mode === 'analysis' ? 'Offer analysis' : 'CV draft', modelDownloads: latest?.run.tool === 'searxng' ? 'Local search setup' : 'Local model download' };
   const links = { scans: '#automation', searches: '#search', rankings: '#codex', tailorings: '#tailor', modelDownloads: '#models' };
   const savedWarnings = uniqueSearchWarnings(latest?.run.warnings || []);
-  const accessHelp = searchAccessHelp(latest?.run.status === 'failed' ? [latest.run.error || ''] : savedWarnings, state.ai);
+  const accessHelp = searchAccessHelp(latest?.run.status === 'failed' ? [latest.run.error || ''] : savedWarnings, { ...state.ai, linkedinSearchMode: state.settings.linkedinSearchMode || 'browser' }, latest?.run.status === 'failed');
   let title = '', detail = '', help = '';
   if (connectionLost) {
     title = 'Cannot reach JobOS';
@@ -94,31 +162,32 @@ function updateWorkflowStatus() {
     const { kind, run } = latest;
     if (run.status === 'running') {
       title = `${names[kind]} in progress`;
-      const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(run.createdAt)) / 60000));
+      const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(run.browserStartedAt || run.createdAt)) / 60000));
       const elapsed = Number.isFinite(minutes) ? (minutes < 1 ? 'Less than a minute elapsed' : `${minutes} minute${minutes === 1 ? '' : 's'} elapsed`) : 'Just started';
       detail = `${run.phase || ({ scans: 'Starting the search workflow', searches: 'Searching public job postings', rankings: 'Comparing jobs with your CV', tailorings: 'Preparing your CV and email draft' })[kind]} · ${elapsed}`;
       help = kind === 'modelDownloads' ? run.tool === 'searxng' ? 'Installing or starting local SearXNG through Docker Desktop. No CV data is used.' : 'Downloading Ollama and the local model. This sends no CV data and does not use Codex.' : run.model ? `Using ${run.providerLabel || aiName()} · ${run.model}. You can keep using JobOS and this chat. Source checks and local inference can take several minutes.` : 'This is a separate background Codex run; you can keep using JobOS and this chat. A full search checks postings, saves verified offers, so it can take more than 10 minutes.';
-    } else if (run.browserIndeed && ['waiting_browser', 'paused'].includes(run.status)) {
-      title = 'Indeed is waiting for your browser'; detail = run.phase; help = 'LinkedIn results are already saved. No AI model is running for this paused step.';
+    } else if (browserRun(run) && ['waiting_browser', 'paused'].includes(run.status)) {
+      title = browserLabel(run) + ' is waiting for your browser'; detail = run.phase; help = 'No AI model is running for this paused step. Resume the search in Chrome when ready.';
     } else if (run.status === 'failed') {
       title = `${names[kind]} needs attention`;
       detail = (['scans', 'searches'].includes(kind) ? searchFailureText(run.error) : run.error) || 'This task did not finish. Open its details before retrying.';
-      if (['scans', 'searches'].includes(kind)) help = `This is the saved failure from that attempt. ${state.ai?.searchProvider === 'gemini' ? `Your current Gemini search model is ${state.ai.searchModel}. ` : ''}${state.ai?.provider === 'codex' ? 'Check the AI connection before retrying.' : 'Test live search in AI models before retrying.'}`;
+      if (['scans', 'searches'].includes(kind) && !/Public LinkedIn[^\n]*HTTP 429/i.test(detail)) help = `This is the saved failure from that attempt. ${state.ai?.searchProvider === 'gemini' ? `Your current Gemini search model is ${state.ai.searchModel}. ` : ''}${state.ai?.provider === 'codex' ? 'Check the AI connection before retrying.' : 'Test live search in AI models before retrying.'}`;
       if (['scans', 'searches'].includes(kind) && /Ollama · local|Local Ollama/.test(detail)) help = 'This is the saved failure from that attempt. Test saved model in AI models checks local generation; Test live search checks public websites separately.';
     } else if (run.status === 'completed') {
       title = `${names[kind]} completed${['scans', 'searches'].includes(kind) && accessHelp ? ' with limited coverage' : ''}`;
-      detail = kind === 'scans' ? `${run.newJobIds?.length || 0} new opportunities saved · ${run.companiesResearched || 0} employers researched` : kind === 'searches' ? `${run.jobs?.length || 0} public postings found` : 'Your results are ready to review.';
+      detail = kind === 'scans' ? `${run.newThisRun ?? run.newJobIds?.length ?? 0} new ${(run.newThisRun ?? run.newJobIds?.length) === 1 ? 'opportunity' : 'opportunities'} saved${Number.isFinite(run.companiesResearched) ? ' · ' + run.companiesResearched + ' employer' + (run.companiesResearched === 1 ? '' : 's') + ' researched' : ''}` : kind === 'searches' ? `${run.jobs?.length || 0} public postings found` : 'Your results are ready to review.';
       if (savedWarnings.length) detail += ` · ${savedWarnings.length} warning${savedWarnings.length === 1 ? '' : 's'} to review`;
     }
   }
-  if (latest?.run.browserIndeed && latest.run.status === 'running') help = 'Reading Indeed in your Chrome session. No CV or local model is used for this step.';
+  if (browserRun(latest?.run) && latest.run.status === 'running') help = 'Reading ' + browserLabel(latest.run) + ' postings in Chrome. Your CV stays out of the browser search.';
   target.innerHTML = title ? `<section class="panel workflow-status ${connectionLost || latest?.run.status === 'failed' ? 'workflow-warning' : ''}"><div><strong>${esc(title)}</strong><p class="help">${esc(detail)}</p>${help ? `<p class="help">${esc(help)}</p>` : ''}${lastStatusCheck ? `<small class="muted">Status checked ${esc(lastStatusCheck.toLocaleTimeString())}</small>` : ''}</div><div class="actions">${!connectionLost && latest ? `<a class="btn" href="${links[latest.kind]}">View details</a>` : ''}${btn('Refresh status', 'refresh-status')}</div></section>` : '';
   if (!connectionLost && latest?.run.status === 'failed') target.querySelector('.workflow-status > div').insertAdjacentHTML('beforeend', aiQuotaHelp(latest.run.error));
   if (!connectionLost && latest?.run.status === 'failed' && ['scans', 'searches'].includes(latest.kind)) target.querySelector('.workflow-status > div').insertAdjacentHTML('beforeend', searchAttemptNotice(latest.run));
   if (!connectionLost && accessHelp) target.querySelector('.workflow-status > div').insertAdjacentHTML('beforeend', accessHelp);
   document.querySelectorAll('[data-search-site], [data-action="retry-source"], #codex-rank-form button, #tailor-form button, #ai-config-form button, [data-action="setup-local-model"], [data-action="use-local-model"], [data-action="use-local-search"], [data-action="setup-local-search"], #local-model-download-form button, [data-action="use-installed-model"]').forEach(button => { button.disabled = connectionLost || codexBusy(); });
   updateSearchControls();
-  let panel = $('#indeed-browser-status'); if (!panel) { panel = document.createElement('div'); panel.id = 'indeed-browser-status'; target.after(panel); } panel.innerHTML = indeedPanel();
+  let panel = $('#indeed-browser-status'); if (!panel) { panel = document.createElement('div'); panel.id = 'indeed-browser-status'; target.after(panel); } panel.innerHTML = browserPanel();
+  showRetryClock();
   const aiForm = $('#ai-config-form'), searchTest = $('[data-action="ai-search-test"]');
   if (searchTest) searchTest.disabled = connectionLost || codexBusy() || aiForm.elements.provider.value === 'codex' || aiForm.elements.searchProvider.value === 'none';
   if (page === 'models' && $('#local-model-status')) $('#local-model-status').innerHTML = modelDownloadStatus(state.modelDownloads?.[0]?.tool === 'searxng' ? null : state.modelDownloads?.[0]);
@@ -186,7 +255,8 @@ function pipeline() {
   const last = state.scans?.[0];
   const failed = (last?.sourceResults || []).filter(s => ['failed', 'partial', 'skipped'].includes(s.status));
   return heading('YOUR JOB SEARCH', 'Offers', 'Review new postings, find a recruiting contact, and prepare a CV and email when you choose.', '<div class="actions heading-actions">' + searchButtons(codexBusy()) + btn('＋ Add opportunity', 'add-job') + '</div>')
-    + (last ? '<div class="panel" role="status"><strong>' + (last.newJobIds?.length || 0) + ' new in last search</strong>' + (last.status === 'running' ? ' · Search in progress' : '') + failed.map(s => ' · ' + (s.jobSite === 'indeed' ? 'Indeed' : 'LinkedIn') + ' incomplete ' + btn('Retry ' + (s.jobSite === 'indeed' ? 'Indeed' : 'LinkedIn'), 'retry-source', '', 'data-site="' + esc(s.jobSite) + '" data-run="' + esc(last.id) + '"' + (codexBusy() ? ' disabled' : ''))).join('') + '</div>' : '')
+    + (last ? '<div class="panel" role="status"><strong>' + (last.newThisRun ?? last.newJobIds?.length ?? 0) + ' new in last search</strong>' + (last.status === 'running' ? ' · Search in progress' : '') + failed.map(s => ' · ' + (s.jobSite === 'indeed' ? 'Indeed' : 'LinkedIn') + ' incomplete ' + btn('Retry ' + (s.jobSite === 'indeed' ? 'Indeed' : 'LinkedIn'), 'retry-source', '', 'data-site="' + esc(s.jobSite) + '" data-run="' + esc(last.id) + '"' + (codexBusy() ? ' disabled' : ''))).join('') + '</div>' : '')
+    + indeedSearchReview(state.scans?.find(run => run.browserLinkedIn), 'linkedin')
     + indeedSearchReview(state.scans?.find(run => run.sourceResults?.some(source => source.jobSite === 'indeed' && Number.isFinite(source.checked))))
     + `<div class="tabs offer-source-filter" role="group" aria-label="Filter offers by source"><span>Source</span>${[['all', 'All sources'], ['linkedin', 'LinkedIn'], ['indeed', 'Indeed']].map(([value, label]) => btn(label, 'offer-source', jobSource === value ? 'selected' : '', `data-source="${value}" aria-pressed="${jobSource === value}"`)).join('')}</div>`
     + `<div class="toolbar application-toolbar"><div class="tabs">${btn('New in last search', 'last-search-filter', lastSearchOnly ? 'selected' : '', 'aria-pressed="' + lastSearchOnly + '"')}</div><div class="tools"><input class="search" id="search" aria-label="Search opportunities" placeholder="Search opportunities…" value="${esc(query)}"><label>Publication<select id="job-posted" aria-label="Filter applications by publication date">${[['all', 'All saved'], ['1', 'Last 24 hours'], ['7', 'Last 7 days'], ['14', 'Last 14 days'], ['30', 'Last 30 days'], ['unknown', 'Date unconfirmed']].map(([value, label]) => `<option value="${value}" ${jobPosted === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label><label>Sort<select id="job-sort" aria-label="Sort applications">${[['newest', 'Latest posted'], ['detected', 'Recently detected']].map(([value, label]) => `<option value="${value}" ${jobOrder === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label><label>Stage<select id="stage-filter" aria-label="Filter by stage">${options(['All stages', ...stages, 'Expired'], filter)}</select></label></div></div>`
@@ -237,7 +307,7 @@ function settings() { return '<section class="panel"><h2>Your search and CV</h2>
 function modal(title, html) { $('#modal-content').innerHTML = `<div class="modal-heading"><h2>${title}</h2><button class="close" data-action="close" aria-label="Close dialog">×</button></div>${html}<p id="form-error" class="error-inline" role="alert"></p>`; $('#modal').showModal(); }
 function searchPage() {
   const s = state.settings, running = codexBusy();
-  return heading('SEARCH WHEN YOU CHOOSE', 'Find recent roles in your domains.', 'Recent offers first, plus older or undated roles to check. No fixed result count.') + indeedSettings() + `<section class="panel"><form id="linkedin-search-form" class="form-grid"><label class="full">Your target domains<input name="domains" value="${esc(s.searchDomains || 'Data science, Machine learning, AI engineering, Full-stack development, Data engineering')}" placeholder="AI engineering, Data engineering, Full-stack development" required></label><label>Preferred location<input name="location" value="${esc(s.searchLocation || 'Morocco and remote roles')}" placeholder="Morocco, Rabat, Remote"></label><label>Experience level<select name="level">${options(['Any experience level', 'Internship', 'Graduate / Entry level', 'Mid level', 'Senior'], s.searchLevel || 'Graduate / Entry level')}</select></label><label>Exclude terms<input name="exclude" value="${esc(s.searchExclude ?? 'unpaid, senior')}" placeholder="Unpaid, senior, freelance"></label><label>Posted within<select name="maxAgeDays">${['1', '7', '14', '30'].map(value => `<option value="${value}" ${value === String(s.searchMaxAgeDays || 30) ? 'selected' : ''}>${value === '1' ? 'Last 24 hours' : `Last ${value} days`}</option>`).join('')}</select></label><label class="check full"><input type="checkbox" name="includeReview" value="true" ${s.searchIncludeReview !== false ? 'checked' : ''}>Broader coverage: also check older or undated openings</label><div class="actions full">${searchButtons(running, true)}<button type="button" class="btn" data-action="save-search-preferences">Save domains</button></div></form><p class="help">Choose Search LinkedIn or Search Indeed. Each button searches only that site's postings, saves verified offers immediately, then looks up their employers. The other site does not start automatically. It covers saved domains with role-title synonyms, Morocco and eligible remote variants. With broader coverage enabled, a second pass checks readable older or undated postings; these need availability review and do not appear as fresh offers. Your CV is not used in public search queries. Private or inaccessible postings may be missed; coverage is not exhaustive.</p><div id="search-message" role="status"></div></section><div id="scan-result">${scanResult()}</div><div id="search-results">${searchResults()}</div>`;
+  return heading('SEARCH WHEN YOU CHOOSE', 'Find recent roles in your domains.', 'Recent offers first, plus older or undated roles to check. No fixed result count.') + linkedinSettings() + indeedSettings() + `<section class="panel"><form id="linkedin-search-form" class="form-grid"><label class="full">Your target domains<input name="domains" value="${esc(s.searchDomains || 'Data science, Machine learning, AI engineering, Full-stack development, Data engineering')}" placeholder="AI engineering, Data engineering, Full-stack development" required></label><label>Preferred location<input name="location" value="${esc(s.searchLocation || 'Morocco and remote roles')}" placeholder="Morocco, Rabat, Remote"></label><label>Experience level<select name="level">${options(['Any experience level', 'Internship', 'Graduate / Entry level', 'Mid level', 'Senior'], s.searchLevel || 'Graduate / Entry level')}</select></label><label>Exclude terms<input name="exclude" value="${esc(s.searchExclude ?? 'unpaid, senior')}" placeholder="Unpaid, senior, freelance"></label><label>Posted within<select name="maxAgeDays">${['1', '7', '14', '30'].map(value => `<option value="${value}" ${value === String(s.searchMaxAgeDays || 30) ? 'selected' : ''}>${value === '1' ? 'Last 24 hours' : `Last ${value} days`}</option>`).join('')}</select></label><label class="check full"><input type="checkbox" name="includeReview" value="true" ${s.searchIncludeReview !== false ? 'checked' : ''}>Broader coverage: also check older or undated openings</label><div class="actions full">${searchButtons(running, true)}<button type="button" class="btn" data-action="save-search-preferences">Save domains</button></div></form><p class="help">Choose Search LinkedIn or Search Indeed. Each button searches only that site's postings, saves verified offers immediately, then looks up their employers. The other site does not start automatically. It covers saved domains with role-title synonyms, Morocco and eligible remote variants. With broader coverage enabled, a second pass checks readable older or undated postings; these need availability review and do not appear as fresh offers. Your CV is not used in public search queries. Private or inaccessible postings may be missed; coverage is not exhaustive.</p><div id="search-message" role="status"></div></section><div id="scan-result">${scanResult()}</div><div id="search-results">${searchResults()}</div>`;
 }
 function searchResults() {
   const run = state.searches?.[0];
@@ -261,10 +331,10 @@ function scanResult() {
   const saved = state.scans?.[0];
   const r = saved ? { ...saved, warnings: uniqueSearchWarnings(saved.warnings || []) } : null;
   if (!r) return empty('◷', 'Ready for the next opportunity', 'The first scan will save new offers and research their employers.');
-  if (r.browserIndeed && ['waiting_browser', 'paused'].includes(r.status)) return '<section class="panel"><h2>Indeed needs your browser</h2><p>' + esc(r.phase) + '</p><p>' + (r.newJobIds?.length || 0) + ' new offers saved so far.</p></section>';
+  if (browserRun(r) && ['waiting_browser', 'paused'].includes(r.status)) return '<section class="panel"><h2>' + browserLabel(r) + ' needs your browser</h2><p>' + esc(r.phase) + '</p><p>' + (r.newJobIds?.length || 0) + ' new offers saved so far.</p></section>';
   if (r.status === 'running') return `<section class="panel"><h2>${esc(r.phase)}</h2><p class="help">The workflow is running in the background. This page updates automatically.</p></section>`;
   if (r.status === 'failed') return `<section class="panel"><h2>Saved search needs attention</h2><p class="error-inline">${esc(searchFailureText(r.error))}</p>${searchAttemptNotice(r)}</section>`;
-  return `<section class="panel"><h2>${r.newJobIds.length} new opportunit${r.newJobIds.length === 1 ? 'y' : 'ies'} saved</h2><p class="help">Completed ${esc(new Date(r.completedAt).toLocaleString())} · ${r.companiesResearched || 0} employers researched · ${r.closedJobs?.length || 0} potentially closed listings skipped</p>${r.sourceResults?.length ? `<p class="help source-coverage">${r.sourceResults.map(source => `${source.jobSite === 'indeed' ? 'Indeed' : 'LinkedIn and company careers'}: ${['failed', 'partial', 'skipped'].includes(source.status) ? 'Search incomplete (' + (Number(source.jobCount) || 0) + ' saved)' : `${Number(source.jobCount) || 0} source-checked opportunities`}`).join(' · ')}</p>` : ''}<p class="help">${esc(searchSummary(r.summary, r.warnings))}</p>${r.warnings.map(w => `<p class="error-inline">${esc(w)}</p>`).join('')}<h3>Technologies requested</h3>${(r.technologies || []).filter(item => !state.jobs.some(j => j.id === item.jobId && j.stage === 'Closed')).map(item => { const j = state.jobs.find(j => j.id === item.jobId); return `<div class="row"><div><strong>${esc(j?.title || 'Saved opportunity')} · ${esc(item.company)}</strong><p>${esc(item.technologies.join(', ') || 'Full description needed to extract technologies')}</p></div>${j ? btn('View job', 'edit-job', '', `data-id="${j.id}"`) : ''}</div>`; }).join('')}</section>` + groundingSuggestions(r.searchSuggestions);
+  return `<section class="panel"><h2>${r.newThisRun ?? r.newJobIds.length} new opportunit${(r.newThisRun ?? r.newJobIds.length) === 1 ? 'y' : 'ies'} saved</h2><p class="help">Completed ${esc(new Date(r.completedAt).toLocaleString())}${Number.isFinite(r.companiesResearched) ? ' · ' + r.companiesResearched + ' employer' + (r.companiesResearched === 1 ? '' : 's') + ' researched' : ''} · ${r.closedJobs?.length || 0} potentially closed listings skipped</p>${r.sourceResults?.length ? `<p class="help source-coverage">${r.sourceResults.map(source => `${source.jobSite === 'indeed' ? 'Indeed' : r.includeEmployerSites === false ? 'LinkedIn' : 'LinkedIn and company careers'}: ${['failed', 'partial', 'skipped'].includes(source.status) ? 'Search incomplete (' + (Number(source.jobCount) || 0) + ' saved)' : `${Number(source.jobCount) || 0} source-checked opportunities`}`).join(' · ')}</p>` : ''}<p class="help">${esc(searchSummary(r.summary, r.warnings))}</p>${r.warnings.map(w => `<p class="error-inline">${esc(w)}</p>`).join('')}<h3>Technologies requested</h3>${(r.technologies || []).filter(item => !state.jobs.some(j => j.id === item.jobId && j.stage === 'Closed')).map(item => { const j = state.jobs.find(j => j.id === item.jobId); return `<div class="row"><div><strong>${esc(j?.title || 'Saved opportunity')} · ${esc(item.company)}</strong><p>${esc(item.technologies.join(', ') || 'Full description needed to extract technologies')}</p></div>${j ? btn('View job', 'edit-job', '', `data-id="${j.id}"`) : ''}</div>`; }).join('')}</section>` + groundingSuggestions(r.searchSuggestions);
 }
 function updateScanResult() {
   updateSearchControls();
@@ -351,8 +421,10 @@ document.addEventListener('click', async e => {
     }
     if (action === 'offer-source') { if (!['all', 'linkedin', 'indeed'].includes(el.dataset.source)) return; jobSource = el.dataset.source; return render(); }
     if (action === 'last-search-filter') { lastSearchOnly = !lastSearchOnly; return render(); }
-    if (action === 'indeed-resume') { el.disabled = true; try { await launchIndeed(el.dataset.id); await refresh(); } finally { el.disabled = false; } return; }
-    if (action === 'indeed-stop') { await api('codex/scan/' + el.dataset.id + '/browser', 'POST', { action: 'stop' }); await refresh(); return toast('Indeed stopped. All saved offers are kept.'); }
+    if (['indeed-resume','linkedin-resume'].includes(action)) { el.disabled = true; try { await launchBrowser(el.dataset.id); await refresh(); } finally { el.disabled = false; } return; }
+    if (action === 'cancel-browser-retry') { await api('codex/scan/' + el.dataset.id + '/browser', 'POST', { action:'cancel-retry' }); await refresh(); return toast('Automatic retries paused. Resume when ready.'); }
+    if (['indeed-stop','linkedin-stop'].includes(action)) { await api('codex/scan/' + el.dataset.id + '/browser', 'POST', { action: 'stop' }); await refresh(); return toast('Search stopped. All saved offers are kept.'); }
+    if (action === 'linkedin-setup-test') return toast(extensionReady('linkedin') ? 'LinkedIn browser search detected. Permission is requested on first use. This only checks the extension.' : 'Open chrome://extensions, reload JobOS 0.5.0 or later and refresh JobOS in Chrome.');
     if (action === 'indeed-setup-test') return toast(document.documentElement.dataset.jobosIndeedSearch === '1' ? 'JobOS extension 0.4+ detected. Site permission is requested on first use. This checks setup, not live access to Indeed.' : 'Open JobOS in Chrome, reload JobOS extension 0.4+, then refresh this page.');
     if (action === 'retry-source') { el.disabled = true; try { await api('codex/scan', 'POST', { jobSite: el.dataset.site, retryOf: el.dataset.run }); await refresh(); return toast('Retrying only the unavailable source.'); } finally { el.disabled = false; } }
     if (action === 'scan-now') return await startSearchNow(el.dataset.searchSite);
@@ -451,6 +523,7 @@ document.addEventListener('submit', async e => {
       $('#tailoring-result').innerHTML = tailoringResult(tailorResult); toast('Reviewed CV and email saved.');
     }
     if (form.id === 'fit-preferences') { await api('settings', 'PUT', { minimumFit: Number(values.minimumFit) }); await refresh(); toast('Strong-match threshold saved.'); }
+    if (form.id === 'linkedin-settings') { await api('settings', 'PUT', { linkedinSearchMode: values.linkedinSearchMode }); await refresh(); return toast('LinkedIn settings saved. They apply to your next search.'); }
     if (form.id === 'indeed-settings') { await api('settings', 'PUT', { indeedSearchMode: values.indeedSearchMode, indeedOpportunityScope: values.indeedOpportunityScope }); await refresh(); return toast('Indeed settings saved. They apply to your next search.'); }
     if (form.id === 'linkedin-search-form') { await startSearchNow(e.submitter?.dataset.searchSite || 'linkedin', { searchDomains: values.domains, searchLocation: values.location, searchLevel: values.level, searchExclude: values.exclude, searchMaxAgeDays: Number(values.maxAgeDays), searchIncludeReview: form.elements.includeReview.checked }); }
     if (form.id === 'cv-form') { await api('settings', 'PUT', { resume: values.resume }); state.settings.resume = values.resume; toast('CV text saved.'); }
@@ -538,7 +611,7 @@ async function backgroundRefresh(allowRender = true) {
 refresh().catch(error => { $('#main').innerHTML = empty('!', 'Could not load your workspace', esc(error.message)); });
 setInterval(backgroundRefresh, 30000);
 setInterval(async () => {
-  if (!polling && pendingIndeed() && !codexBusy()) return backgroundRefresh();
+  if (!polling && pendingBrowser() && !codexBusy()) return backgroundRefresh();
   if (!polling && state?.availabilityCheck?.status === 'running' && !codexBusy()) return backgroundRefresh();
   if (!polling && !codexBusy() && state?.employerLookupsPending) return backgroundRefresh();
   if (polling || (!codexBusy() && !connectionLost)) return;

@@ -1,5 +1,43 @@
 # Verification
 
+## LinkedIn follow-up check (19 December 2026)
+
+- The live browser run paused again at 166 checks, with 25 result pages visited. LinkedIn showed a checked Remote control, a rewritten URL and Morocco on the location control. The original generic controller message did not establish the cause. The controller now checks the same tab once more after ten seconds on a rejected LinkedIn listing filter match. Persistent mismatches keep the saved page paused. The report distinguishes filter, permission, request and controller errors without logging browser error text.
+- The server reload preserved 385 offers and 45 contacts. Resuming the same search in Chrome advanced it to 31 result pages and 169 postings checked, with 38 matches and zero unreadable pages at that checkpoint. This was a partial run. It does not prove that every remote result was available or that the earlier pause was caused by a filter mismatch.
+- All 363 tests passed, along with `npm.cmd run check` and both isolated Chrome recovery checks. The LinkedIn fixture temporarily changes filters and shows an unrelated card, then restores the expected page. The test verified that the controller waited, rejected the transient card and continued without a click. UI checks now wait for navigation, completion and final tab cleanup before asserting results.
+
+## Ten-second browser recovery (19 December 2026)
+
+- All 362 isolated tests passed with `npm.cmd test`. Syntax checks passed with `npm.cmd run check`. The tests include retry deadlines, stale and duplicate launches, intentional pauses and restart handling.
+- Ran `node scripts/check-indeed-browser.js --linkedin --recovery` and `node scripts/check-indeed-browser.js --recovery` in disposable Chrome profiles with synthetic pages. Each held a simulated verification pause for longer than ten seconds. After a manual resume, closing the posting tab and then the controller triggered separate automatic recoveries. Each waited at least ten seconds within timing tolerance and continued the same task. Each run finished with two matching offers, one controller and no remaining posting tabs.
+- In the signed-in Chrome profile, resumed the existing pre-update LinkedIn search once from Offers. It progressed from 156 to 160 postings checked with 38 matches and no unreadable pages at that checkpoint. One controller and one LinkedIn job tab were open. The live run was left in progress. Forced tab closures were tested only in the disposable profiles.
+- Keep an updated JobOS tab open in Chrome for controller recovery. An unreported disconnect can take up to the connection timeout to detect. Sleeping computers and suspended tabs may delay retries. A manual pause, login, verification, unexpected navigation, missing permissions or a visible site rate limit still requires user action.
+
+## Live LinkedIn extension handoff (19 December 2026)
+
+- Restarted the local server with the existing work queue and verified that the initial counts of 350 postings and 45 contacts were unchanged. Chrome reported extension 0.5.0. The first launch did not open the controller. JobOS now detects a stale manifest, reports failed controller launches, releases the lock on a reported failure and resets the elapsed time on resume. The exact cause of the first launch failure could not be established.
+- Resumed the same scan through the JobOS Chrome UI. The controller opened one signed-in LinkedIn tab. Its first results page produced 25 distinct job IDs. At the six-posting checkpoint, four matched, two were outside the saved domains, and two newly saved records had canonical posting links, readable descriptions, recent dates, technology lists and Saved stage. The employer queue received work. Contact lookup results were not verified at this checkpoint.
+- Confirmed two live rows on Offers showed Saved stage, a direct LinkedIn link and the tailoring action. On reaching the next results page, 23 posting checks had yielded 10 matches, including seven new records. Eight postings were outside the selected domains, five were outside the level and none were unreadable. The two result pages contained 34 distinct IDs.
+- This live sample covered the beginning of the scan. No application, message, CV upload or login credential transfer was involved. LinkedIn can still change the scope, limit requests or require verification. Recheck acceptance and eligibility on the posting.
+- All 359 isolated tests passed, as did `npm.cmd run check` and both Chrome fixtures with the revised controller. The automated cases include immediate recovery from a failed launch and rejection of stale failure events after a controller connects.
+
+## LinkedIn in signed-in Chrome (17 December 2026)
+
+- `npm.cmd test` covers the two independent buttons, ticket isolation, restart and resume, country and date checks, duplicate and late exclusions, junior and internship filters, older and undated review, and a 101-match LinkedIn run. Run `npm.cmd run check` for syntax checks.
+- With Chrome installed, run `node scripts/check-indeed-browser.js --linkedin` and `node scripts/check-indeed-browser.js` separately. These load a copy of the actual extension into disposable Chrome profiles with site permission pre-granted and point the job sites at local synthetic HTTPS fixtures. They check an explicit start, a simulated verification pause and resume in the same controller, pagination, duplicate cards, two saved offers, a closed posting, and canonical links. No production job data or personal login is used in these tests. `node scripts/check-offers-browser.js` separately exercises the provider-mode interface.
+- A read-only check of live LinkedIn in the signed-in Chrome profile showed that a text-only Morocco query redirected to a city radius. Using the country selection from LinkedIn's own menu restored Morocco with Past month. The first results page had 25 distinct card IDs, including duplicates in nested elements. The job title on the standalone page was a paragraph. The regression fixture uses this layout.
+- LinkedIn also rewrote the Remote control's query parameter and displayed Morocco even with the [worldwide location identifier](https://apify.com/jun-labs/linkedin-jobs-scraper/input-schema). The reader checks the selected Remote control, preserves the date, sort, keywords and page offset, and flags uncertain worldwide coverage. A country filter, a readable posting or a remote label does not establish hiring eligibility.
+- At this earlier checkpoint, the live source selector showed Chrome session but Chrome had not loaded the updated extension. The later live check above verified the handoff and saving real results. No application or message was sent.
+
+## Offer selection and LinkedIn rate limits (17 December 2026)
+
+- All 348 isolated tests passed with zero skips. `npm run check` passed.
+- Disposable Chrome passed `node scripts/check-offers-browser.js`. Select all and individual checkboxes precede job titles on desktop and at 390px. Checked horizontal scrolling, mixed selection, bulk closing and preserved contacts and notes. Visually reviewed the desktop list, mobile list and a synthetic partial LinkedIn report.
+- Inspected the local app's existing reports. Two LinkedIn attempts received HTTP 429. The next attempt saved one offer and reported partial coverage with another LinkedIn 429. The saved report contained no retry time. Public LinkedIn supplied the listings. The configured local model and the optional Ollama search key were unrelated to that response.
+- Simulated a first-page refusal, a later page cutoff, posting throttling, and both HTTP date and seconds forms of Retry-After. An isolated server test confirmed that the first match was available during pagination and a manual retry during the wait retained it without making another request.
+- No live search or model call was triggered by these tests. JobOS spaces requests and respects a supplied retry time while the server is running. Contact coverage and LinkedIn access still depend on the sites. No provider was changed.
+- Waited for the user's existing browser availability review to finish. Restarted the idle local server and verified that job, contact and review counts were unchanged, the last saved match remained present, and the four updated UI files matched the workspace.
+
 ## Pre-push verification (9 December 2026)
 
 - Re-ran the complete isolated suite: **343 passed, zero failed/skipped**. `npm run check` passed. The first sandboxed attempt could not connect to temporary localhost servers (EACCES); the complete rerun with local access passed.

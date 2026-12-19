@@ -64,3 +64,59 @@ test('LinkedIn discovery and employer web searches use explicitly different publ
   await assert.rejects(web.query('Acme talent acquisition'), /blocked/);
   assert.deepEqual(calls, ['html.duckduckgo.com', 'www.linkedin.com']);
 });
+
+const direct = updateAIConfig({}, { provider: 'ollama', searchProvider: 'linkedin' });
+const preferences = { domains: ['Software engineering'], location: 'Morocco', level: 'Graduate', maxAgeDays: 30, includeReview: true, jobSite: 'linkedin', includeEmployerSites: false };
+const posting = url => ({ url, text: '<html><body><h1>Junior Software Engineer</h1><a class="topcard__org-name-link">Acme</a><span class="posted-time-ago__text">2 days ago</span><div class="description__text">Build Python and SQL software APIs with automated tests.</div></body></html>' });
+
+test('LinkedIn saves a verified page before the next request and respects Retry-After across manual retries', async () => {
+  const events = [], linkedinTiming = {};
+  let now = Date.UTC(2026, 11, 17), listings = 0;
+  const create = () => createAIBackend(direct, credentialStore(null, {}), {
+    linkedinTiming, searchNow: () => now, searchPause: async ms => { now += ms; },
+    fetcher: async () => {
+      events.push(['list',now]);
+      return ++listings === 2 ? new Response('PRIVATE', {status:429, headers:{'Retry-After':'60'}}) : html(card(1));
+    },
+    fetchText: async url => { events.push(['posting',now]); return posting(url); }
+  });
+  const result = await create().search(preferences, batch => events.push(['saved', batch.length]));
+  assert.deepEqual(events.map(e=>e[0]), ['list','posting','saved','list']);
+  assert.ok(events[1][1] - events[0][1] >= 1500);
+  assert.ok(events[3][1] - events[0][1] >= 4000);
+  assert.equal(result.jobs.length, 1);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /HTTP 429.*Retry after 2026-12-17T00:01:04/);
+  await assert.rejects(create().search(preferences), /HTTP 429/);
+  assert.equal((await create().testSearch()).ready, false);
+  assert.equal(listings, 2);
+  now += 60000;
+  assert.equal((await create().testSearch()).ready, true);
+  assert.equal(listings, 3);
+});
+
+test('a throttled first LinkedIn page stops this run without inventing a reset time', async () => {
+  let calls = 0;
+  const backend = createAIBackend(direct, credentialStore(null, {}), {
+    ...noPause, fetcher: async () => { calls++; return new Response('PRIVATE', {status:429}); }
+  });
+  await assert.rejects(backend.search(preferences), e => /HTTP 429/.test(e.message) && !/PRIVATE|Retry after/.test(e.message));
+  assert.equal(calls, 1);
+});
+
+test('LinkedIn detail throttling keeps the earlier posting and stops subsequent detail and listing requests', async () => {
+  let lists = 0, reads = 0;
+  const backend = createAIBackend(direct, credentialStore(null, {}), {
+    ...noPause, searchNow: () => Date.UTC(2026, 11, 17),
+    fetcher: async () => { lists++; return html(card(1)+card(2)+card(3)); },
+    fetchText: async url => {
+      if (++reads === 2) throw Object.assign(new Error('PRIVATE'), {statusCode:429, retryAfter:'Thu, 17 Dec 2026 00:05:00 GMT'});
+      return posting(url);
+    }
+  });
+  const result = await backend.search(preferences);
+  assert.equal(lists, 1); assert.equal(reads, 2);
+  assert.equal(result.jobs.length, 1);
+  assert.match(result.warnings[0], /HTTP 429.*Retry after 2026-12-17T00:05:00/);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE/);
+});

@@ -19,7 +19,7 @@ const {store,server,ingest}=createApp({dbPath:':memory:',cvPath:join(dir,'main.t
   researcher:async()=>[],analyzer:async({job,language,resume})=>{assert.equal(language,'French');assert.equal(resume,'');return {summary:'Python et SQL.',points:[{requirement:'Python',priority:'required',jobEvidence:job.description,cvEvidence:'Python et SQL',match:'supported',cvAction:'Mentionner Python.',emailAction:'Mentionner SQL.'}],questions:[]};},
   tailorer:async()=>({latex:cv,replacements:[],email:{subject:'Candidature — Data',body:'Bonjour, je vous propose ma candidature. Mon expérience porte sur Python et SQL.'},changes:[],questions:[]}), latexCompiler:async()=>({compilation:'unavailable',compilationMessage:'Synthetic fixture'})});
 // This smoke test covers provider retries. Browser mode has check-indeed-browser.js.
-store.put('settings',{...store.get('settings','main'),indeedSearchMode:'provider'});
+store.put('settings',{...store.get('settings','main'),indeedSearchMode:'provider',linkedinSearchMode:'provider'});
 const applied=ingest({...posting(3),stage:'Applied'}).job;
 const unreadable=ingest(posting(4)).job;
 server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -109,7 +109,30 @@ try {
   assert.equal(await js("document.querySelector('#selected-offer-count').textContent"),'2 offers selected');
   await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   assert.ok(await js("document.documentElement.scrollWidth <= window.innerWidth"),'Selection toolbar fits a narrow viewport');
+  const selectionOnLeft = () => js(`[...document.querySelectorAll('.application-list tr')].every(row => {
+    const box = row.cells[0].querySelector('input[type=checkbox]')?.getBoundingClientRect();
+    const title = row.cells[1].querySelector('[data-action=edit-job]')?.getBoundingClientRect();
+    if (title && (box.y + box.height/2 < title.top || box.y + box.height/2 > title.bottom)) return false;
+    return box && box.left >= 0 && box.right < row.cells[1].getBoundingClientRect().left && box.right <= innerWidth;
+  })`);
+  assert.ok(await selectionOnLeft(), 'Mobile checkboxes are visible before job titles');
+  await js("document.querySelector('#bulk-offer-actions').scrollIntoView({block:'start'})");
+  await writeFile(resolve('test-results/bulk-close-mobile.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  assert.ok(await js(`(() => {
+    const panel = document.querySelector('.application-list');
+    panel.scrollLeft = panel.scrollWidth;
+    const visible = [...panel.querySelectorAll('input[type=checkbox]')].every(box => {
+      const r = box.getBoundingClientRect();
+      return r.left >= panel.getBoundingClientRect().left && r.right <= innerWidth;
+    });
+    panel.scrollLeft = 0;
+    return visible;
+  })()`), 'Selection stays visible when scrolling to other columns');
+  await click('#select-visible-offers');
+  assert.equal(await js("document.querySelectorAll('[data-select-job]:checked').length"),3);
+  await click('[data-select-job="'+bulkJobs[2].id+'"]');
   await call('Emulation.setDeviceMetricsOverride',{width:1600,height:1050,deviceScaleFactor:1,mobile:false});
+  assert.ok(await selectionOnLeft(), 'Desktop checkboxes are visible before job titles');
   await js("document.querySelector('#bulk-offer-actions').scrollIntoView({block:'center'})");
   const selectionScreenshot=await call('Page.captureScreenshot',{format:'png'});
   await writeFile(resolve('test-results/bulk-close-ui.png'),Buffer.from(selectionScreenshot.data,'base64'));
@@ -121,7 +144,7 @@ try {
   await select('#stage-filter','Closed');
   assert.equal(await js("document.querySelectorAll('#jobs-area tbody tr').length"),2);
   assert.equal(await js("document.querySelectorAll('[data-select-job]').length"),0);
-  console.log('PASS: Right-hand checkboxes, mixed select-all state, one-click selected closing, unchanged unselected offer, preserved notes/contacts and Closed filter.');
+  console.log('PASS: Left-hand checkboxes on desktop and mobile, select all, mixed state, selected closing, preserved notes/contacts and Closed filter.');
   const linkedin=ingest({...posting(8),url:'https://ma.linkedin.com/jobs/view/8001/'}).job;
   const indeed=ingest({...posting(9),url:'https://ma.indeed.com/viewjob?jk=0123456789abcdef'}).job;
   const jobsBefore=store.list('jobs');
@@ -150,6 +173,14 @@ try {
   await writeFile(resolve('test-results/indeed-unreadable-review.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
   assert.deepEqual(store.list('jobs'),jobsBefore);
   console.log('PASS: Final Indeed review shows checked/matched/rejected counts, 100-match stop and unreadable posting/search links without changing offers.');
+  store.put('scans',{id:'linkedin-limit',jobSite:'linkedin',searchProvider:'linkedin',status:'completed',createdAt:new Date().toISOString(),newJobIds:[linkedin.id],warnings:['Public LinkedIn listings are unavailable (HTTP 429). Try later or capture offers manually.'],sourceResults:[{jobSite:'linkedin',status:'partial',jobCount:1}]});
+  await call('Page.navigate',{url:address+'/?fixture=linkedin-limit#pipeline'});
+  await wait("document.querySelector('#workflow-status')?.innerText.includes('HTTP 429')");
+  const notice=await js("document.querySelector('#workflow-status').innerText");
+  assert.match(notice,/1 new opportunity saved/);
+  assert.doesNotMatch(notice,/Ollama|API key|0 employers researched/);
+  await writeFile(resolve('test-results/linkedin-rate-limit.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+  console.log('PASS: Partial LinkedIn searches explain HTTP 429 and show the saved count without unrelated Ollama advice.');
 } finally {
   ws?.close();edge.kill();server.closeAllConnections();await new Promise(done=>server.close(done));store.db.close();
   if (dirname(resolve(dir)) === resolve(tmpdir())) await rm(dir,{recursive:true,force:true,maxRetries:8,retryDelay:200});

@@ -14,6 +14,7 @@ export function extractLinkedInJob() {
   const url = new URL(location.href);
   const id = url.pathname.match(/\/jobs\/view\/(?:[^/]*-)?(\d+)\/?$/)?.[1] || url.searchParams.get('currentJobId');
   if (!/(^|\.)linkedin\.com$/i.test(url.hostname) || !id || !/^\d+$/.test(id)) throw new Error('Open a specific LinkedIn job first, then capture it again.');
+  if (data?.url && /\/jobs\/view\//.test(data.url) && String(data.url).match(/\/jobs\/view\/(?:[^/]*-)?(\d+)/)?.[1] !== id) data = null;
   const container = document.createElement('div'); container.innerHTML = String(data?.description || '');
   const jobLocation = Array.isArray(data?.jobLocation) ? data.jobLocation[0] : data?.jobLocation;
   const address = jobLocation?.address;
@@ -30,7 +31,15 @@ export function extractLinkedInJob() {
     }
     return 0;
   };
-  const heading = candidates.sort((a, b) => proximity(b) - proximity(a))[0];
+  // In the signed-in layout the title can be a plain paragraph. Confirm it
+  // against the tab title, including roles with an internal "|" separator.
+  const pageTitle = document.title.replace(/^\(\d+\)\s*/, '').replace(/\s+/g,' ').trim();
+  const titleParagraph = url.pathname.includes('/jobs/view/') && [...contentRoot.querySelectorAll('p')].find(el => {
+    const name = value(el).replace(/\s+/g,' ');
+    return name.length > 2 && name.length <= 300 && pageTitle.startsWith(name + ' | ') &&
+      !el.closest('li,aside,nav,footer,[role="listitem"]') && visible(el);
+  });
+  const heading = titleParagraph || candidates.sort((a, b) => proximity(b) - proximity(a))[0];
   let details = document.querySelector('.jobs-search__job-details--container, .jobs-details, [data-view-name="job-detail"], [data-view-name="job-details"], [data-testid="job-details"]');
   if (!details && heading) {
     let region = heading.parentElement;
@@ -49,7 +58,7 @@ export function extractLinkedInJob() {
     const metadata = candidates.map(value).find(s => s.length > 5 && s.length < 500 && /[·•]/.test(s) && /ago|applicant|repost|jour|candidat|semaine|heure|month|day/i.test(s));
     if (metadata) locationText = metadata.split(/[·•]/)[0].trim();
   }
-  let description = text(['.jobs-description__content', '.jobs-description-content__text', '.show-more-less-html__markup', '[data-testid="job-description"]', '[data-view-name="job-description"]']) || container.textContent?.trim() || '';
+  let description = text(['#job-details', '.jobs-description__content', '.jobs-description-content__text', '.show-more-less-html__markup', '[data-testid="job-description"]', '[data-view-name="job-description"]']) || container.textContent?.trim() || '';
   if (!description) {
     const about = [...document.querySelectorAll('h2,h3,[role="heading"]')].find(el => visible(el) && /^(about the job|à propos de l’offre|à propos de l.offre|descriptif du poste|description du poste)\s*$/i.test(value(el)));
     if (about) {
