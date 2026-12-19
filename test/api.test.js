@@ -14,7 +14,7 @@ async function waitState(request, predicate) {
 async function setup(t, options = {}) {
   const app = createApp({ dbPath: ':memory:', hydrator: async () => [], ...options }); app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening');
   // These tests exercise the configured-provider path. Browser discovery has its own integration suite.
-  app.store.put('settings', { ...app.store.get('settings', 'main'), indeedSearchMode: 'provider' });
+  app.store.put('settings', { ...app.store.get('settings', 'main'), indeedSearchMode: 'provider', linkedinSearchMode: 'provider' });
   const base = `http://127.0.0.1:${app.server.address().port}`;
   t.after(async () => { await new Promise(resolve => app.server.close(resolve)); app.store.db.close(); });
   const request = async (path, method = 'GET', body, headers = {}) => { const res = await fetch(`${base}${path}`, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined }); return { status: res.status, body: await res.json() }; };
@@ -447,6 +447,37 @@ test('explicit model download and installed selection preserve active settings u
   const selected = await request('/api/ai/local/select', 'POST', { model: 'qwen3:8b', expectedRevision: unchanged.revision }, headers);
   assert.equal(selected.status, 200); assert.equal(selected.body.provider, 'ollama'); assert.equal(selected.body.profiles.ollama.model, 'qwen3:8b'); assert.equal(selected.body.searchProvider, 'searxng'); assert.equal(selected.body.keys.gemini.configured, true);
   for (const path of ['/help-view.js', '/user-guide.md', '/freellmapi-guide.md']) { const response = await fetch(base + path); assert.equal(response.status, 200); assert.doesNotMatch(await response.text(), /PRIVATE_EXISTING_KEY/); }
+});
+test('LinkedIn saves a batch during pagination and a manual retry respects the server wait without losing it', async t => {
+  let listings = 0, completePage;
+  const nextPage = new Promise(resolve => { completePage = resolve; });
+  const { request, store } = await setup(t, { credentialEnv: {}, statusChecker: async () => ({ready:true}), researcher: async () => [],
+    aiOptions: {
+      searchPause: async () => {},
+      fetcher: async () => ++listings === 1
+        ? new Response('<div class="base-search-card"><h3 class="base-search-card__title">Junior Data Engineer</h3><h4 class="base-search-card__subtitle">Fixture</h4><a href="https://www.linkedin.com/jobs/view/1234567890/"></a></div>', {headers:{'Content-Type':'text/html'}})
+        : nextPage,
+      fetchText: async url => ({url,text:'<html><body><h1>Junior Data Engineer</h1><a class="topcard__org-name-link">Fixture</a><span class="posted-time-ago__text">1 day ago</span><div class="description__text">Build data pipelines with Python and SQL in Morocco.</div></body></html>'})
+    }
+  });
+  const headers = { 'X-JobOS-Token': store.get('settings','main').token };
+  const payload = {jobSite:'linkedin',includeEmployerSites:false};
+  const start = await request('/api/codex/scan','POST',payload,headers);
+  assert.equal(start.status,202);
+  try {
+    const running = await waitState(request,s=>s.jobs.length === 1 && listings === 2);
+    assert.equal(running.scans[0].status,'running');
+    assert.deepEqual(running.scans[0].newJobIds,[running.jobs[0].id]);
+  } finally { completePage(new Response('PRIVATE',{status:429,headers:{'Retry-After':'90'}})); }
+  const partial = await waitState(request,s=>s.scans[0].status==='completed');
+  assert.equal(partial.scans[0].sourceResults[0].status,'partial');
+  assert.match(partial.scans[0].warnings[0],/HTTP 429.*Retry after/);
+  const retried = await request('/api/codex/scan','POST',{...payload,retryOf:start.body.id},headers);
+  assert.equal(retried.status,202);
+  const blocked = await waitState(request,s=>s.scans[0].status==='failed');
+  assert.deepEqual(blocked.scans[0].newJobIds,[partial.jobs[0].id]);
+  assert.equal(blocked.jobs.length,1);
+  assert.equal(listings,2);
 });
 test('both-source failures retain source provenance once and remain historical after search settings change', async t => {
   const message = 'Ollama web search: usage/rate limit reached (HTTP 429).';

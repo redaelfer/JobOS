@@ -1,5 +1,19 @@
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-export function searchAccessHelp(messages = [], ai = {}) {
+export function searchAccessHelp(messages = [], ai = {}, errorShown = false) {
+  const linkedInLimit = messages.find(message => /Public LinkedIn[^\n]*HTTP 429/i.test(message));
+  if (linkedInLimit) {
+    const after = /Retry after (\d{4}-\d\d-\d\dT[\d:.]+Z)/.exec(linkedInLimit)?.[1];
+    const timing = after && Number.isFinite(Date.parse(after))
+      ? 'LinkedIn requested a wait until ' + esc(new Date(after).toLocaleString()) + '.'
+      : 'The report has no retry time.';
+    const retry = ai.linkedinSearchMode === 'browser'
+      ? 'This warning came from an earlier public search. Search LinkedIn now uses your Chrome session. Respect any wait requested by LinkedIn.'
+      : ai.searchProvider === 'linkedin' && ai.provider !== 'codex'
+      ? 'Wait before using <strong>Retry LinkedIn</strong> on Offers. You can still save an open posting with the Chrome extension.'
+      : 'This report refers to the previous public LinkedIn search. Your current search settings are different.';
+    const reason = errorShown ? '' : '<strong>LinkedIn limited public searches (HTTP 429).</strong> ';
+    return `<div class="help search-access-help"><p>${reason}Saved offers are safe. ${timing}</p><p>${retry}</p></div>`;
+  }
   if (!messages.some(message => /Local SearXNG|Public (?:web search|LinkedIn|Indeed)|Indeed posting.*unreadable|(?:Ollama web search|Gemini web search|Brave Search|Tavily Search)[^\n]*HTTP (?:401|403|429)/i.test(String(message)))) return '';
   const configured = ai.keys?.ollamaSearch?.configured;
   const ollamaQuota = messages.some(message => /Ollama web search[^\n]*HTTP 429/i.test(String(message)));

@@ -5,7 +5,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createApp } from '../server.js';
 import { automationPreferences } from '../lib/profile.js';
 import { searchQueries } from '../lib/web-search.js';
-import { indeedQueries, indeedBrowser } from '../lib/indeed-browser.js';
+import { linkedInQueries } from '../lib/linkedin-browser.js';
+import { indeedQueries, indeedBrowser, linkedInBrowser } from '../lib/indeed-browser.js';
 import { selectSearchMatches } from '../lib/search-policy.js';
 import { internshipKind, studentDefaults } from '../lib/student.js';
 import { extractTechnologies } from '../lib/domain.js';
@@ -23,6 +24,17 @@ const marketing = vacancy('Stage en marketing digital', 'Développer notre commu
 test('Morocco student queries rotate fields with PFE first and explicitly target internships in both languages', () => {
   const queries = searchQueries({...preferences,jobSite:'linkedin'});
   const tasks = indeedQueries(preferences);
+  const linkedin = linkedInQueries(preferences);
+  assert.equal(linkedin.length,queries.length * 2);
+  for (const task of linkedin) {
+    const url = new URL(task.url);
+    assert.equal(url.host,'www.linkedin.com');
+    assert.equal(url.searchParams.get('location'),'Morocco');
+    assert.equal(url.searchParams.get('geoId'),'102787409');
+    assert.equal(url.searchParams.get('f_TPR'),task.review ? null : 'r2592000');
+    assert.doesNotMatch(url.searchParams.get('keywords'),/Morocco|Maroc|junior|site:/);
+  }
+  assert.ok(linkedin.slice(0,6).every(task=>new URL(task.url).searchParams.get('keywords').startsWith('PFE ')));
   assert.equal(preferences.domains.length, 6);
   assert.equal(tasks.length, queries.length * 2);
   assert.ok(queries.slice(0,6).every(q=>q.startsWith('PFE ')));
@@ -69,14 +81,14 @@ test('classifies current final-year roles, keeps other internships separate, rej
   assert.deepEqual(extractTechnologies(summer.description).sort(),['edr','siem']);
 });
 
-test('browser Indeed applies the student profile before saving or counting matches', t => {
+for (const [site,manager] of [['LinkedIn',linkedInBrowser],['Indeed',indeedBrowser]]) test('browser ' + site + ' applies the student profile before saving or counting matches', t => {
   const store = openStore(':memory:'); t.after(()=>store.db.close());
-  const mgr = indeedBrowser(store,{isExcluded:()=>false,saveJob:j=>({job:store.put('jobs',j),created:true})});
+  const mgr = manager(store,{isExcluded:()=>false,saveJob:j=>({job:store.put('jobs',j),created:true})});
   store.put('scans',{id:'fixture',sourceResults:[]});
   mgr.start('fixture',studentDefaults);
   const {ticket} = mgr.launch('fixture');
   const listing = mgr.step(ticket,{action:'next'}).task;
-  const rows = [marketing,summer,pfe].map((j,i)=>({...j,url:'https://ma.indeed.com/viewjob?jk='+String(i+1).padStart(16,'0')}));
+  const rows = [marketing,summer,pfe].map((j,i)=>({...j,url:site === 'LinkedIn' ? 'https://www.linkedin.com/jobs/view/' + (410001+i) + '/' : 'https://ma.indeed.com/viewjob?jk='+String(i+1).padStart(16,'0')}));
   let next = mgr.step(ticket,{action:'result',taskId:listing.id,url:listing.url,links:rows.map(j=>j.url)});
   for (const job of rows) next = mgr.step(ticket,{action:'result',taskId:next.task.id,url:job.url,job});
   assert.deepEqual(store.list('jobs').map(internshipKind),['pfe','other']);
@@ -101,6 +113,9 @@ test('search can precede AI, interrupted setup retries, and deferred HR research
   const state=await get();
   assert.equal(state.student,true);assert.equal(state.settings.searchLevel,'Internship');
   const post=async(path,body)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','X-JobOS-Token':state.settings.token},body:JSON.stringify(body)});
+  // This test exercises the optional server provider with the injected searcher.
+  assert.notEqual(state.settings.linkedinSearchMode,'provider');
+  store.put('settings',{...store.get('settings','main'),linkedinSearchMode:'provider'});
   assert.equal((await post('codex/scan',{jobSite:'linkedin',includeEmployerSites:false})).status,202);
   await waitFor(()=>store.list('scans')[0].status==='completed');
   const initial=await get();assert.equal(initial.jobs.length,1);assert.equal(initial.jobs[0].internshipKind,'pfe');

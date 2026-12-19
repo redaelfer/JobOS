@@ -14,13 +14,15 @@ Les sites peuvent limiter l’accès. En cas de blocage, attendez avant de
 réessayer ou enregistrez manuellement une offre lisible.
 
 EXTENSION CHROME
-Pour Indeed, la capture et la vérification des offres, ouvrez chrome://extensions,
+Pour LinkedIn et Indeed, ouvrez chrome://extensions,
 activez le mode développeur, cliquez sur Charger l’extension non empaquetée,
 puis choisissez le sous-dossier extension. Dans JobOS, copiez le jeton local
 depuis le guide. Dans l’extension, ouvrez Connection settings, gardez
 http://127.0.0.1:4317, collez le jeton puis enregistrez. Actualisez JobOS.
-Gardez le contrôleur Indeed et son onglet ouverts. Effectuez vous-même toute
-vérification demandée. Ne communiquez jamais votre jeton.
+Gardez JobOS, le contrôleur et l’onglet du site ouverts. Si un onglet de
+recherche disparaît, JobOS réessaie après 10 secondes. Après une pause
+volontaire, une connexion ou une vérification, cliquez sur Resume.
+Respectez les délais imposés par le site. Ne communiquez jamais votre jeton.
 
 IA ET CV
 La recherche fonctionne sans modèle. Choisissez Installer l’IA locale pour

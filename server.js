@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { indeedBrowser, indeedNavigation } from './lib/indeed-browser.js';
+import { indeedBrowser, linkedInBrowser, indeedNavigation } from './lib/indeed-browser.js';
 import { indeedScope } from './lib/indeed-policy.js';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +28,7 @@ import { validateTailoringAnalysis, tailoringAnalysisVersion } from './lib/tailo
 const root = fileURLToPath(new URL('./public/', import.meta.url));
 export function createApp({ student = false, dbPath = resolve('data/jobos.sqlite'), cvPath = resolve('main.tex'), artifactRoot = resolve('data/applications'), latexCompiler, tailorer, analyzer, ranker, searcher, researcher, hydrator = hydrateSavedJobs, statusChecker, credentialsPath = dbPath === ':memory:' ? null : join(dirname(dbPath), 'ai-credentials.json'), aiFactory = createAIBackend, aiOptions = {}, localSetup = setupLocalModel, localModels = listLocalModels, searchSetup = setupLocalSearch, searchReady = ensureLocalSearch, availabilityFetcher, credentialEnv = process.env } = {}) {
   const store = openStore(dbPath, student ? studentDefaults : {});
+  aiOptions = { linkedinTiming: {}, ...aiOptions };
   const credentials = credentialStore(credentialsPath, credentialEnv);
   const aiSnapshot = () => publicAI(store.get('settings', 'main').ai, credentials);
   const backend = (config = store.get('settings', 'main').ai) => { const provider = aiFactory(config, credentials, aiOptions); return { ...provider, status: statusChecker || provider.status, tailor: tailorer || provider.tailor, analyzeTailoring: analyzer || provider.analyzeTailoring, rank: ranker || provider.rank, search: searcher || provider.search, research: researcher || provider.research }; };
@@ -39,7 +40,8 @@ export function createApp({ student = false, dbPath = resolve('data/jobos.sqlite
   let polling = false, mailbox = { configured: mailboxConfigured(), lastCheck: null, error: null };
   let activeRun = false;
   const waitingForModel = () => student && !store.get('settings', 'main').studentModelReady;
-  const employers = employerInbox(store, backend, () => activeRun || indeed.active(), waitingForModel);
+  const workflowBusy = () => activeRun || linkedin.active() || indeed.active();
+  const employers = employerInbox(store, backend, workflowBusy, waitingForModel);
   function enableStudentResearch(ai) {
     const settings = store.get('settings', 'main');
     store.put('settings', { ...settings, ...(ai ? { ai } : {}), studentModelReady: true });
@@ -48,8 +50,18 @@ export function createApp({ student = false, dbPath = resolve('data/jobos.sqlite
     }
     employers.schedule();
   }
-  const indeed = indeedBrowser(store, { saveJob: (job, runId) => { const result = ingest(job); if (result.created) employers.enqueue(result.job, runId); return result; }, isExcluded: job => isExcluded(job), busy: () => activeRun || availabilityReport(store)?.status === 'running', changed: () => employers.schedule() });
-  const workflowBusy = () => activeRun || indeed.active();
+  const browserOptions = {
+    saveJob(job, runId) {
+      const result = ingest(job);
+      if (result.created) employers.enqueue(result.job, runId);
+      return result;
+    },
+    isExcluded: job => isExcluded(job),
+    busy: () => activeRun || availabilityReport(store)?.status === 'running',
+    changed: () => employers.schedule()
+  };
+  const indeed = indeedBrowser(store, browserOptions), linkedin = linkedInBrowser(store, browserOptions);
+  const pendingBrowser = () => linkedin.pending() || indeed.pending();
   const postingId = url => createHash('sha256').update(jobUrl(url)).digest('hex');
   const dismissedUrls = () => store.list('dismissedJobs').map(record => record.url);
   const isDismissed = job => { const url = typeof job === 'string' ? job : job?.url; return !!url && (!!store.get('dismissedJobs', postingId(url)) || store.list('dismissedJobs').some(record => jobUrl(record.url) === jobUrl(url))); };
@@ -112,7 +124,7 @@ export function createApp({ student = false, dbPath = resolve('data/jobos.sqlite
       if (extension) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Vary', 'Origin'); res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-JobOS-Token, X-JobOS-Review, X-JobOS-Search'); res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS'); }
       const url = new URL(req.url, `http://${req.headers.host}`), path = url.pathname;
       if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-      if (extension && !['/api/capture', '/api/availability-check/browser', '/api/indeed/browser'].includes(path)) return send(403, { error: 'Extension access is limited to capture and posting reviews.' });
+      if (extension && !['/api/capture', '/api/availability-check/browser', '/api/indeed/browser', '/api/linkedin/browser'].includes(path)) return send(403, { error: 'Extension access is limited to capture, search and posting reviews.' });
       let body = {};
       if (['POST', 'PUT', 'PATCH'].includes(req.method)) {
         if (!req.headers['content-type']?.startsWith('application/json')) return send(415, { error: 'JSON required.' });
@@ -121,6 +133,7 @@ export function createApp({ student = false, dbPath = resolve('data/jobos.sqlite
         if (!body || Array.isArray(body) || typeof body !== 'object') return send(400, { error: 'JSON object required.' });
       }
       if (path === '/api/indeed/browser' && req.method === 'POST') return send(200, indeed.step(req.headers['x-jobos-search'], body));
+      if (path === '/api/linkedin/browser' && req.method === 'POST') return send(200, linkedin.step(req.headers['x-jobos-search'], body));
       if (path === '/api/availability-check/browser' && req.method === 'POST') return send(200, browserReviewStep(store, req.headers['x-jobos-review'], body));
       if (['/api/availability-check/expire', '/api/availability-check/close'].includes(path) && req.method === 'POST') {
         if (req.headers['x-jobos-token'] !== store.get('settings', 'main').token) return send(401, { error: 'JobOS token required to close offers.' });
@@ -130,13 +143,13 @@ export function createApp({ student = false, dbPath = resolve('data/jobos.sqlite
       }
       if (path === '/api/availability-check' && req.method === 'POST') {
         if (req.headers['x-jobos-token'] !== store.get('settings', 'main').token) return send(401, { error: 'JobOS token required to check saved offers.' });
-        if (indeed.active()) return send(409, { error: 'Pause Indeed before starting a posting review.' });
+        if (linkedin.active() || indeed.active()) return send(409, { error: 'Pause the browser search before starting a posting review.' });
         if (body.mode === 'browser') return send(202, startBrowserReview(store));
         return send(202, startAvailabilityCheck(store, availabilityFetcher));
       }
       if (path === '/api/student/health' && req.method === 'GET' && student) return send(200, { edition: 'JobOS-Student' });
       if (path === '/api/state' && req.method === 'GET') {
-        indeed.pending(); // Detect a disconnected controller and release its workflow lock.
+        pendingBrowser(); // Detect a disconnected controller and release its workflow lock.
         const jobs = store.list('jobs');
         if (student) for (const job of jobs) job.internshipKind = internshipKind(job);
         const level = store.get('settings', 'main').searchLevel;
@@ -289,22 +302,38 @@ export function createApp({ student = false, dbPath = resolve('data/jobos.sqlite
         }
         if (path === '/api/codex/status' && req.method === 'GET') return send(200, await backend().status());
         const browserScanId = path.match(/^\/api\/codex\/scan\/([^/]+)\/browser$/)?.[1];
-        if (browserScanId && req.method === 'POST') return send(200, body.action === 'stop' ? indeed.stop(browserScanId, body) : indeed.launch(browserScanId));
+        if (browserScanId && req.method === 'POST') {
+          const manager = store.get('scans', browserScanId)?.browserLinkedIn ? linkedin : indeed;
+          if (body.action === 'stop') return send(200, manager.stop(browserScanId, body));
+          if (body.action === 'cancel-retry') return send(200, manager.cancelRetry(browserScanId));
+          return send(200, manager.launch(browserScanId, { automatic:body.action === 'retry', initial:body.action === 'initial' }));
+        }
         if (path === '/api/codex/scan' && req.method === 'POST') {
           const selectedSite = body.jobSite === undefined ? 'all' : body.jobSite;
           scanSites(selectedSite);
           if (body.includeEmployerSites !== undefined && typeof body.includeEmployerSites !== 'boolean') throw new Error('Employer posting inclusion must be true or false.');
           if (workflowBusy()) return send(409, { error: 'An AI workflow or model download is already running. This scan will not start twice.' });
-          if (indeed.pending()) return send(409, { error: 'Resume or stop the pending Indeed browser search first.' });
+          if (pendingBrowser()) return send(409, { error: 'Resume or stop the pending browser search first.' });
           const settings = store.get('settings', 'main');
           const browserIndeed = settings.indeedSearchMode !== 'provider' && selectedSite !== 'linkedin';
           const providerSite = browserIndeed ? 'linkedin' : selectedSite;
           const onlyBrowser = browserIndeed && selectedSite === 'indeed';
           const retry = body.retryOf ? store.get('scans', body.retryOf) : null;
           if (body.retryOf && (!retry || !retry.sourceResults?.some(s => s.jobSite === selectedSite && ['failed', 'partial', 'skipped'].includes(s.status)))) throw new Error('Select an incomplete source from a saved search.');
+          if (selectedSite === 'linkedin' && settings.linkedinSearchMode !== 'provider') {
+            if (availabilityReport(store)?.status === 'running') return send(409, { error: 'Finish the current posting review before searching LinkedIn in Chrome.' });
+            store.db.exec('BEGIN');
+            try {
+              const run = store.put('scans', { jobSite: 'linkedin', includeEmployerSites: false, searchProvider: 'linkedin-browser',
+                ...(retry ? { retryOf: retry.id } : {}), newJobIds: [], sourceResults: [], createdAt: new Date().toISOString() });
+              linkedin.start(run.id, settings);
+              store.db.exec('COMMIT');
+              return send(202, { id: run.id, status: 'waiting_browser' });
+            } catch (error) { store.db.exec('ROLLBACK'); throw error; }
+          }
           const includeEmployerSites = retry ? retry.includeEmployerSites !== false : body.includeEmployerSites !== false;
           const ai = backend(), ready = onlyBrowser ? { ready: true } : await ai.status('scan'); if (!ready.ready && !browserIndeed) return send(503, { error: ready.message });
-          if (workflowBusy() || indeed.pending()) return send(409, { error: 'A search or AI workflow is already running or waiting for your browser.' });
+          if (workflowBusy() || pendingBrowser()) return send(409, { error: 'A search or AI workflow is already running or waiting for your browser.' });
           activeRun = true;
           const priorIds = retry?.newJobIds || [], priorSources = (retry?.sourceResults || []).filter(s => s.jobSite !== selectedSite);
           let run = store.put('scans', { searchProvider: ai.provider === 'codex' ? 'codex' : aiSnapshot().searchProvider, searchBaseUrl: aiSnapshot().searchBaseUrl, provider: ai.provider, model: ai.model, providerLabel: ai.providerLabel, jobSite: selectedSite, includeEmployerSites, ...(retry ? { retryOf: retry.id } : {}), newJobIds: priorIds, sourceResults: priorSources, status: 'running', phase: 'Starting discovery', createdAt: new Date().toISOString() });
@@ -428,6 +457,11 @@ export function createApp({ student = false, dbPath = resolve('data/jobos.sqlite
       }
       if (path === '/api/settings' && req.method === 'PUT') {
         const settings = store.get('settings', 'main');
+        if ('linkedinSearchMode' in body) {
+          if (!['browser','provider'].includes(body.linkedinSearchMode)) throw new Error('Choose Chrome or the configured search provider for LinkedIn.');
+          if (workflowBusy() || pendingBrowser()) return send(409, { error: 'Finish or stop the current search before changing the LinkedIn connection.' });
+          settings.linkedinSearchMode = body.linkedinSearchMode;
+        }
         if ('indeedOpportunityScope' in body) {
           const scope = indeedScope(body.indeedOpportunityScope);
           if (scope !== (settings.indeedOpportunityScope || 'preferences') && (workflowBusy() || indeed.pending())) return send(409, { error: 'Finish or stop the current search before changing the Indeed opportunity scope.' });
@@ -463,6 +497,7 @@ export function createApp({ student = false, dbPath = resolve('data/jobos.sqlite
   });
   server.once('close', () => employers.stop());
   server.once('listening', () => {
+    linkedin.restart();
     indeed.restart();
     employers.schedule();
     for (const kind of ['rankings', 'searches', 'scans', 'tailorings', 'modelDownloads', 'availabilityChecks']) for (const run of store.list(kind)) if (run.status === 'running') store.put(kind, { ...run, status: kind === 'availabilityChecks' && run.mode === 'browser' ? 'paused' : 'failed', error: 'The server restarted during this workflow. Please retry.' });

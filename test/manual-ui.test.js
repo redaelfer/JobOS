@@ -131,6 +131,28 @@ test('Indeed source selector and setup check do not start a search', async t => 
   assert.match(document.querySelector('#toast').textContent, /Chrome/);
   assert.equal(calls.filter(c => c.method === 'POST').length, 0);
 });
+test('LinkedIn defaults to the extension and can switch to provider mode without changing the search preferences', async t => {
+  const { dom, document, calls, state } = await setup(t);
+  const {searchDomains,searchLocation,searchLevel} = state.settings;
+  const source = document.querySelector('#linkedin-settings [name="linkedinSearchMode"]');
+  assert.equal(source.value,'browser');
+  source.value = 'provider';
+  document.querySelector('#linkedin-settings').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));
+  await settle(() => document.querySelector('#toast').textContent.includes('LinkedIn settings saved'));
+  assert.equal(state.settings.linkedinSearchMode,'provider');
+  assert.deepEqual([state.settings.searchDomains,state.settings.searchLocation,state.settings.searchLevel],[searchDomains,searchLocation,searchLevel]);
+  assert.equal(calls.some(c=>c.method==='POST'),false);
+});
+
+test('LinkedIn browser search without the new extension stays resumable and explains the reload', async t => {
+  const { document, calls } = await setup(t, 'pipeline', [], { scans:[{id:'waiting',jobSite:'linkedin',status:'waiting_browser',browserLinkedIn:true,newJobIds:[],phase:'Waiting for Chrome'}] });
+  assert.match(document.querySelector('#indeed-browser-status').textContent,/LinkedIn.*Chrome.*0.5.0/);
+  assert.ok(document.querySelector('[data-action="linkedin-resume"]'));
+  assert.ok(document.querySelector('[data-action="linkedin-stop"]'));
+  assert.equal(document.querySelector('[data-action="indeed-resume"]'),null);
+  assert.equal(calls.some(c=>c.method==='POST'),false);
+});
+
 test('Indeed opportunity scope saves visibly without starting a search or modifying general preferences', async t => {
   const { dom, document, calls, state } = await setup(t);
   const before = state.settings.searchLocation;
@@ -228,10 +250,12 @@ test('source buttons filter by posting site, combine with other filters and drop
   assert.deepEqual(state.jobs, before); assert.equal(calls.some(c => c.method !== 'GET'), false);
 });
 
-test('Offers selection is on the right, closes only checked offers once and keeps notes', async t => {
+test('Offers selection appears to the left of the title, closes only checked offers once and keeps notes', async t => {
   const { document, calls, state, network } = await setup(t, 'pipeline', selectableJobs());
   const box = document.querySelector('[data-select-job="one"]');
-  assert.equal(box.closest('td'), box.closest('tr').lastElementChild);
+  assert.equal(box.closest('td'), box.closest('tr').firstElementChild);
+  assert.equal(box.closest('td').nextElementSibling.querySelector('[data-action="edit-job"]').dataset.id, 'one');
+  assert.equal(document.querySelector('.list-table thead th:first-child input').id, 'select-visible-offers');
   assert.equal(box.getAttribute('aria-label'), 'Select offer: Junior <Engineer> at Fixture');
   assert.equal(document.querySelector('#bulk-offer-actions').hidden, true);
   box.click(); document.querySelector('[data-select-job="two"]').click();
@@ -536,8 +560,9 @@ test('AI model form switches profiles, saves private keys without echoing them a
   assert.equal(document.body.textContent.includes('PRIVATE_UI_KEY'), false);
   document.querySelector('[data-action="ai-test"]').click();
   await settle(() => document.querySelector('#ai-message').textContent.includes('passed'));
+  const routed = new Promise(resolve => dom.window.addEventListener('hashchange', resolve, {once:true}));
   dom.window.location.hash = '#search';
-  await settle(() => !!document.querySelector('#linkedin-search-form'));
+  await routed;
   assert.match(document.querySelector('#linkedin-search-form button').textContent, /Search LinkedIn/);
   assert.match(document.querySelector('#search-results').textContent, /Google Gemini API/);
   assert.equal(calls.filter(call => ['/api/codex/scan', '/api/codex/search'].includes(call.path)).length, 0);
@@ -736,6 +761,23 @@ test('blocked source history shows limited coverage and unique warnings without 
   assert.equal(state.scans[0].warnings.length, 9);
   assert.equal(calls.filter(call => call.method !== 'GET').length, 0);
   assert.doesNotMatch(document.body.textContent, /SYNTHETIC_PRIVATE_KEY/);
+});
+
+test('LinkedIn HTTP 429 reports identify the actual source and keep the saved result visible without Ollama key advice', async t => {
+  const warning = 'Public LinkedIn listings are unavailable (HTTP 429). Try later or capture offers manually.';
+  const ai = publicAI(updateAIConfig({}, { provider: 'ollama', searchProvider: 'linkedin' }), credentialStore(null, { OLLAMA_API_KEY: 'SYNTHETIC_PRIVATE_KEY' }));
+  const run = { id: 'partial', jobSite: 'linkedin', searchProvider: 'linkedin', status: 'completed', createdAt: new Date().toISOString(), newJobIds: ['one'], warnings: [warning], sourceResults: [{jobSite:'linkedin',status:'partial'}] };
+  const { document, calls } = await setup(t, 'pipeline', selectableJobs(), { ai, scans: [run] });
+  const panel = document.querySelector('#workflow-status').textContent;
+  assert.match(panel, /1 new opportunity saved/);
+  assert.match(panel, /LinkedIn limited public searches \(HTTP 429\)/);
+  assert.match(panel, /no retry time/);
+  assert.doesNotMatch(panel, /Ollama|API key|0 employers researched/);
+  assert.ok(document.querySelector('[data-action="retry-source"][data-site="linkedin"]'));
+  assert.equal(calls.filter(call => call.method !== 'GET').length, 0);
+  const future = searchAccessHelp(['Public LinkedIn rate limit reached (HTTP 429). Retry after 2027-01-20T01:20:00.000Z.'],ai);
+  assert.match(future, /requested a wait until/);
+  assert.doesNotMatch(future, /no retry time/);
 });
 
 test('historical Ollama 429 reports keep source coverage and one warning with local-search recovery guidance', async t => {
